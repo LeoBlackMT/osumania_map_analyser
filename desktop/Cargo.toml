@@ -13,7 +13,10 @@ lzma-rs = "0.3"
 md-5 = "0.10"
 sha2 = "0.10"
 ed25519-compact = "2"
-tauri = { version = "2", features = [] }
+# 关闭默认特性 common-controls-v6（保留其余全部默认特性）：避免静态导入
+# comctl32.dll!TaskDialogIndirect，使错误对话框退回 user32!MessageBoxW，
+# 防止冷启动或外部钩子导致 v6 上下文未激活时在进入 main 前弹出入口定位错误。
+tauri = { version = "2", default-features = false, features = ["wry", "compression", "dynamic-acl", "x11", "dbus"] }
 tauri-runtime = "2"
 tauri-plugin-global-shortcut = "2"
 [target.'cfg(target_os = "linux")'.dependencies]
