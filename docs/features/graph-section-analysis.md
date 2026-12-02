@@ -84,8 +84,8 @@
 
 ### 5.1 全谱原文缓存
 
-- `rememberFullChartText(rawText, contentKey, metaKey)`：**只在非区间跑批**成功后写入 `contentKey → { text, metaKey }` 的 LRU（最多 4 张，`js/app/graph/section.js`）。浏览器模式早退，不占内存；`meta:` 降级键不写入（标题键碰撞风险）。
-- `getFullChartText(contentKey, metaKey)`：按请求开始时快照的 contentKey 取；metaKey 不一致或取不到返回 `null`。contentKey 是 `hash > 目录限定 path > id > meta`，不是可变的 `state.lastBeatmapIdentity`。
+- `rememberFullChartText(rawText, contentKey, metaKey, bodyHash)`：**只在非区间跑批**（或区间/LaneAcc 补抓命中时）写入 `contentKey → { text, metaKey, bodyHash }` 的 LRU（最多 4 张，`js/app/graph/section.js`）。浏览器模式早退，不占内存；`meta:` 降级键不写入（标题键碰撞风险）。
+- `getFullChartText(contentKey, metaKey)` / `getFullChartHash(contentKey, metaKey)`：按请求开始时快照的 contentKey 取全文文本与原始字节 MD5；metaKey 不一致或取不到返回 `null` / `""`。contentKey 是 `hash > 目录限定 path > id > meta`，不是可变的 `state.lastBeatmapIdentity`。
 - 为什么按 contentKey 存多张：换图后再切回来时结果缓存命中、那一轮**拿不到原文**（`rawText=null`），只留一张会让选区稳定触发 `text-missing`。metaKey 校验防止错误的原文记录被另一张图复用。
 - `clearResultCache()` / 关闭结果缓存 / 清卡时同一路径调用 `clearFullChartTexts()`，原文 LRU 不再跨缓存清空存活。
 - 兜底：区间跑批未命中且当前是 osu 源时，直接抓一次 `/files/beatmap/file` 再切片并回填缓存；外部源没有可重抓端点，取不到时提示 `text-missing` 并复位。
@@ -100,7 +100,7 @@
 | H2 | 缓存读取 | 区间不读（短路在 `state.enableResultCache` 之前） |
 | H3 | 图表加载态 | 区间**跳过** `setGraphLoading`（保留曲线与 `graphSeriesSource`）；曲线已为空时 `clearSection("graph-missing")` 后 return |
 | H4 | 文本获取 + `pendingSource*` | 外部源从当前桥帧取转换后的全谱，osu 从 `getFullChartText(contentKey, metaKey)` 取原文；**不消费** `pendingSourceRequestId/Active`；取不到 ⇒ `clearSection("text-missing")` 后 return |
-| H5 | 文本获取后 | 非区间才 `rememberFullChartText(rawText, contentKey, metaKey)`；取到的原文先过 `beatmapTextMatchesFrame` 内容校验 |
+| H5 | 文本获取后 | 非区间才 `rememberFullChartText(rawText, contentKey, metaKey, rawBodyHash)`；取到的文本与 `bodyHash` 先过 `beatmapTextMatchesFrame` 内容校验 |
 | H6 | 进管线前 | `rawText = sliceOsuTextByTimeRange(...).text`（唯一输入变换） |
 | H7 | `needComputed.graph` | 区间为 `false`（不产图） |
 | H8 | 渲染段 | 区间不调用 `renderDiffGraph` / `clearDiffGraph` |
