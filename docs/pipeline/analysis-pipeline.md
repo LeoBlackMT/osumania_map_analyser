@@ -30,7 +30,7 @@ main.js:25 setRecomputeHandler(fetchBeatmapFile) → analysis.js:377 fetchBeatma
        │
        ├─ [1] 请求作用域：analysis.js requestSeq / analysisEpoch / isStaleRequest
        │        （appContext.js analysisRequestSeq / analysisEpoch；换图/换 mod 立即作废在途请求）
-       ├─ [1b] 内容校验：fetch 回来的 .osu [Metadata] 与请求 frame 比对，不一致丢弃 body
+       ├─ [1b] 内容校验：fetch 回来的 .osu 字节 MD5 或 [Metadata] 与请求 frame 比对，不一致丢弃 body
        ├─ [2] 缓存查找：analysis.js:492-500 —— 命中走快照（:524-527/:726-744），详见 result-cache.md
        ├─ [3] miss → fetch .osu：analysis.js:541 fetch(getEndpoint())（config.js:2 endpoint）
        ├─ [4] 全链路 pipeline：analysis.js:567-614 runAnalysisPipeline（pipeline/runAnalysisPipeline.js）
@@ -160,7 +160,7 @@ const isStaleRequest = () => requestSeq !== state.analysisRequestSeq
 - `analysisRequestSeq`：每次 `fetchBeatmapFile` 开始时自增；一旦期间又发起新分析，旧请求即过期。
 - `analysisEpoch`：`applyBeatmapState` / `externalSource.handleSongFrame` 在**换图或换 mod**时立即自增。它补上了 `analysisRequestSeq` 的窗口：换图后要等 200ms 防抖才发新 fetch，旧请求在这段窗口里仍能拿到新图 body；epoch 让它在下一个 await 后立刻退出。
 - 检查点遍布异步边界：fetch 响应后、估算后、Interlude、Etterna、Companella、异常路径、finally。
-- **fetch body 校验**：请求开始时快照 `state.lastBeatmapIdentityInfo` 作为 `requestFrame`；fetch 回来的 `.osu` 用 `beatmapTextMatchesFrame()` 校验 `[Metadata]`，不一致直接丢弃（不渲染/不写缓存）。这是 v14 的主修复点。端点短暂供奉旧图时做有限重试（最多 3 次，换图/成功后归零），避免没有新身份帧时卡片永远停在旧图。
+- **fetch body 校验**：请求开始时快照 `state.lastBeatmapIdentityInfo` 作为 `requestFrame`；fetch 回来的 `.osu` 通过 `readBeatmapResponse()` 读取原始字节并计算 MD5（`bodyHash`），再经 `beatmapTextMatchesFrame()` 校验：若 `frame.hash` 与 `bodyHash` 均为 32 位 hex MD5，直接以原始字节哈希判等（即使官方 `.osz` 中 `.osu` `[Metadata] BeatmapID` 与线上 `osu!.db` 不一致也不误判）；否则回退比对 `[Metadata]`（跳过 `BeatmapID` `0`/`-1`，且在文本元数据无冲突且 `Title` 与 `Version` 均匹配时允许忽略陈旧 `BeatmapID`/`BeatmapSetID` 差异）。校验不一致直接丢弃（不渲染/不写缓存）。端点短暂供奉旧图时做有限重试（最多 3 次，换图/成功后归零）；若 3 次重试后仍不匹配，则抛出错误退出加载态，避免状态栏永远停在 `Loading...`。
 - worker 内部还有同等的过期丢弃：`manager.js` 用 `pendingRequests` Map + 共享 `message` 监听按 id 匹配；新请求先 `rejectAllPending` 取消旧在途请求，过期/已取消响应直接忽略，30s 超时保护。
 
 ## 7. fetchBeatmapFile 主流程
@@ -335,7 +335,7 @@ const response = await fetch(getEndpoint(), { method: "GET", cache: "no-store" }
 「特定时间点谱面分析」复用 `fetchBeatmapFile` 全流程，只在文本进管线前做一次切片（详见 [../features/graph-section-analysis.md](../features/graph-section-analysis.md)）：
 
 - **入口**：`fetchBeatmapFile` 顶部 `getSectionRange()` → `isSectionRun`；`js/app/graphSection/index.js` 在桌面壳内维护选区（双击/拖拽）。
-- **文本来源优先级**：区间跑批 → `getFullChartText(contentKey, metaKey)`（按 contentKey 存的最近 4 张全谱原文；命中结果缓存的那轮拿不到原文，所以不能只留一张）；未命中且为 osu 源时直接抓一次 `/files/beatmap/file` 再切片，抓回的文本先过 `beatmapTextMatchesFrame` 内容校验；外部源取不到则 `text-missing` 复位。
+- **文本来源优先级**：区间跑批 → `getFullChartText(contentKey, metaKey)` / `getFullChartHash(contentKey, metaKey)`（按 contentKey 存的最近 4 张全谱原文及其 `bodyHash`；命中结果缓存的那轮拿不到原文，所以不能只留一张）；未命中且为 osu 源时直接抓一次 `/files/beatmap/file` 再切片，抓回的原始字节先计算 MD5 并过 `beatmapTextMatchesFrame` 内容校验；外部源取不到则 `text-missing` 复位。
 - **切片点**：`sliceOsuTextByTimeRange(rawText, startMs, endMs)`（`js/parser/osuTimeSlice.js`），之后与整图分析完全同路径（worker / 主线程兜底 / 渲染）。
 - **跳过的副作用**：缓存读（H2）、缓存写（H9）、遥测（H10）、`state.feedbackContext`（H10）、壳 result 帧（不消费 `pendingSourceRequestId`，H4）、图表重画（H8）；失败路径保留图表（H12 `resetReworkDisplay({ keepGraph: true })`）。
 - **图表被清空即复位**：`clearDiffGraph` / `showDiffGraphError` 经 `setGraphClearedHandler` 通知选区控制器——否则设置切走 Graph 显示后会留下「空白图 + 遮罩」的幽灵选区。

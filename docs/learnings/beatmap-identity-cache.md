@@ -20,7 +20,7 @@
 ## 修复模式（可复用）
 
 - **请求作用域内容键**：`contentKey = hash > 目录限定 path > id > meta`。缓存键与原文 LRU 都用请求开始时快照的 contentKey，不用可变的 `state.lastBeatmapIdentity`。
-- **响应体校验**：fetch 回来后只读 `.osu [Metadata]`（不跑完整解析），比对 Artist/Title/Version/Creator/BeatmapID/BeatmapSetID；不一致就丢弃本次 body（不 remember、不渲染、不写缓存）。Artist/Title 要同时接受 `Artist`/`ArtistUnicode` 与 `Title`/`TitleUnicode`，因为 tosu 的 `beatmap.artist/title` 可能是显示值。
+- **响应体校验**：fetch 回来后通过 `readBeatmapResponse()` 读取原始字节并计算 MD5（`bodyHash`），再调用 `beatmapTextMatchesFrame(text, frame, { bodyHash })`：当 `frame.hash` 与 `bodyHash` 同为 32 位 hex MD5 时，直接以磁盘字节哈希判等；缺少其一时才回退读取 `.osu [Metadata]` 比对 Artist/Title/Version/Creator/BeatmapID/BeatmapSetID（跳过 `BeatmapID` `0`/`-1`，并在文本无冲突且 `Title` 与 `Version` 均匹配时容忍 `.osu` 中的陈旧 `BeatmapID`/`BeatmapSetID`）。不一致就丢弃本次 body（不 remember、不渲染、不写缓存）并最多重试 3 次，耗尽后抛出加载错误退出加载态。Artist/Title 要同时接受 `Artist`/`ArtistUnicode` 与 `Title`/`TitleUnicode`，因为 tosu 的 `beatmap.artist/title` 可能是显示值。
 - **卡片状态代数**：换图/换 mod 时 `analysisEpoch++`，`isStaleRequest()` 同时比较 `requestSeq` 与 `epoch`。这比“只在新 fetch 开始时推进序号”可靠，因为防抖窗口里没有新 fetch。
 - **弱帧合并**：同一张图的帧可能缺 hash/path/version/mapper；用上一帧补齐缺失段，只在 hash 或可比元数据冲突时判换图。不要退回“id-only 比较”，也不要让弱帧覆盖完整身份。
 - **缓存快照身份校验**：快照写入 `contentKey`/`metaKey`，命中时再验一次；原文 LRU 存 `{text, metaKey}`，读取时 metaKey 不一致直接 miss。
@@ -32,6 +32,7 @@
 - **不要把背景图文件名当目录**：`directPath.beatmapBackground` 是 `folder\background.jpg`，用它当 mapset 目录会把同一 mapset 的不同难度误判为换歌。
 - **不要把 `beatmap.mapper` 和 `.osu Creator` 的 Unicode/空值问题当成必然匹配**：只做“两边都有值才比较”，避免缺字段误杀。
 - **stale 守卫要覆盖每个 await**：fetch、worker、Companella、LaneAcc 补抓、finally 都要判；只判开头等于没判。
+- **不要把 `.osu [Metadata] BeatmapID` 当作比磁盘字节 MD5 更权威的身份**：即使是官网刚下载的 Ranked `.osz` 谱面，`.osu` 文件内 `[Metadata] BeatmapID` 也可能仍保留提交阶段的旧 ID（osu! 客户端通过字节 MD5 查在线库更新 `osu!.db` 中的 `BeatmapID`，但不会回写 `.osu` 原文件）。若响应原始字节 MD5 已匹配 `frame.hash`，或 `Title` 与 `Version` 强匹配且文本字段无冲突，不得仅凭 `[Metadata] BeatmapID` 差异拒绝；同时有限重试（`retryIdentityMismatch`）耗尽后应报错退出加载态，避免状态栏永远卡死在 `Loading beatmap file (beatmap identity mismatch)...`。
 - **结果缓存正确性不只靠 key**：key 相同但快照内容/元信息不符时，仍要拒绝复用；缓存版本前缀在键语义变化时必须 bump。
 
 ## 验证方法
@@ -72,7 +73,7 @@ Each `resultCache` entry is a complete snapshot: `parsedInfo.metadata`, `rework`
 ## Reusable fix pattern
 
 - **Request-scoped content key**: `contentKey = hash > folder-qualified path > id > meta`. Cache keys and the text LRU use the key snapshotted at request start, never the mutable `state.lastBeatmapIdentity`.
-- **Response body validation**: after fetching, read only `.osu [Metadata]` (no full parse) and compare Artist/Title/Version/Creator/BeatmapID/BeatmapSetID. On mismatch discard the body entirely (no remember, no render, no cache write). Accept both `Artist`/`ArtistUnicode` and `Title`/`TitleUnicode`, because tosu's `beatmap.artist/title` may be display values.
+- **Response body validation**: after fetching, read raw bytes via `readBeatmapResponse()` to compute MD5 (`bodyHash`), then call `beatmapTextMatchesFrame(text, frame, { bodyHash })`: when both `frame.hash` and `bodyHash` are 32-hex MD5 strings, raw-byte equality is authoritative; otherwise read `.osu [Metadata]` (no full parse) and compare Artist/Title/Version/Creator/BeatmapID/BeatmapSetID (ignoring `BeatmapID` `0`/`-1`, and tolerating stale `BeatmapID`/`BeatmapSetID` when text fields have no conflict and both `Title` and `Version` match). On mismatch discard the body entirely (no remember, no render, no cache write) and retry up to 3 times before throwing a load error so the card never stays stuck loading. Accept both `Artist`/`ArtistUnicode` and `Title`/`TitleUnicode`, because tosu's `beatmap.artist/title` may be display values.
 - **Card-state epoch**: increment `analysisEpoch` on beatmap/mod changes and compare both `requestSeq` and `epoch` in `isStaleRequest()`. This covers the debounce window where no new fetch has started yet.
 - **Weak-frame merge**: frames of the same map may be missing hash/path/version/mapper; fill missing parts from the previous frame and only treat hash or comparable metadata conflicts as a map change. Never fall back to id-only comparison, and never let a weak frame overwrite a complete identity.
 - **Snapshot identity validation**: store `contentKey`/`metaKey` in result snapshots and re-check on hit; store `{text, metaKey}` in the text LRU and miss when metaKey differs.
@@ -84,6 +85,7 @@ Each `resultCache` entry is a complete snapshot: `parsedInfo.metadata`, `rework`
 - **Do not use the background filename as a folder**: `directPath.beatmapBackground` is `folder\background.jpg`; using it as the mapset folder misclassifies difficulty switches as song changes.
 - **Mapper/creator and Unicode fields may be missing**: only compare fields that exist on both sides; do not reject a valid body just because one side lacks a field.
 - **Stale guards must cover every await**: fetch, worker, Companella, the LaneAcc fallback fetch, and `finally` all need the check; checking only at the start is equivalent to no check.
+- **Do not treat `.osu [Metadata] BeatmapID` as more authoritative than disk-byte MD5**: even in freshly downloaded official ranked `.osz` packages, `.osu` `[Metadata] BeatmapID` can retain an older submission ID (the osu! client resolves `OnlineID` by MD5 into `osu!.db` without rewriting `.osu` on disk). When raw response MD5 matches `frame.hash`, or when both `Title` and `Version` match cleanly without text conflicts, do not reject on stale `[Metadata] BeatmapID` differences; also fail out of the loading state once `retryIdentityMismatch` exhausts its retry budget so the status bar never hangs indefinitely on `Loading beatmap file (beatmap identity mismatch)...`.
 - **Result cache correctness is not only about the key**: reject a snapshot whose content/metadata does not match even if the key matches; bump the cache version prefix when key semantics change.
 
 ## Verification

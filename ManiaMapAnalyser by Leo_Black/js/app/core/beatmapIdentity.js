@@ -250,6 +250,89 @@ export function parseOsuMetadataHeader(osuText) {
     return metadata;
 }
 
+const MD5_SHIFTS = [
+    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+    5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+    4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+    6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+];
+
+const MD5_K = Array.from({ length: 64 }, (_, i) => Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) >>> 0);
+
+function toHexLe32(word) {
+    let out = "";
+    for (let shift = 0; shift < 32; shift += 8) {
+        out += ((word >>> shift) & 0xff).toString(16).padStart(2, "0");
+    }
+    return out;
+}
+
+/** 计算原始字节数组的小写 32 位十六进制 MD5（纯 JS，无 DOM / Node 依赖）。 */
+export function md5Hex(bytes) {
+    if (!(bytes instanceof Uint8Array)) {
+        return "";
+    }
+    const len = bytes.length;
+    const paddedLen = (((len + 8) >> 6) + 1) << 6;
+    const padded = new Uint8Array(paddedLen);
+    padded.set(bytes);
+    padded[len] = 0x80;
+    const bitLenLow = (len << 3) >>> 0;
+    const bitLenHigh = (len >>> 29) >>> 0;
+    const view = new DataView(padded.buffer);
+    view.setUint32(paddedLen - 8, bitLenLow, true);
+    view.setUint32(paddedLen - 4, bitLenHigh, true);
+
+    let a0 = 0x67452301;
+    let b0 = 0xefcdab89;
+    let c0 = 0x98badcfe;
+    let d0 = 0x10325476;
+    const words = new Uint32Array(16);
+
+    for (let offset = 0; offset < paddedLen; offset += 64) {
+        for (let i = 0; i < 16; i += 1) {
+            words[i] = view.getUint32(offset + i * 4, true);
+        }
+        let a = a0;
+        let b = b0;
+        let c = c0;
+        let d = d0;
+        for (let i = 0; i < 64; i += 1) {
+            let f;
+            let g;
+            if (i < 16) {
+                f = (b & c) | (~b & d);
+                g = i;
+            } else if (i < 32) {
+                f = (d & b) | (~d & c);
+                g = (5 * i + 1) % 16;
+            } else if (i < 48) {
+                f = b ^ c ^ d;
+                g = (3 * i + 5) % 16;
+            } else {
+                f = c ^ (b | ~d);
+                g = (7 * i) % 16;
+            }
+            const sum = (a + f + MD5_K[i] + words[g]) >>> 0;
+            const s = MD5_SHIFTS[i];
+            const rot = ((sum << s) | (sum >>> (32 - s))) >>> 0;
+            a = d;
+            d = c;
+            c = b;
+            b = (b + rot) >>> 0;
+        }
+        a0 = (a0 + a) >>> 0;
+        b0 = (b0 + b) >>> 0;
+        c0 = (c0 + c) >>> 0;
+        d0 = (d0 + d) >>> 0;
+    }
+    return `${toHexLe32(a0)}${toHexLe32(b0)}${toHexLe32(c0)}${toHexLe32(d0)}`;
+}
+
+function isMd5Hex(value) {
+    return /^[0-9a-f]{32}$/.test(value);
+}
+
 /**
  * 校验一份 .osu body 是否属于请求身份。
  *
@@ -257,56 +340,78 @@ export function parseOsuMetadataHeader(osuText) {
  * - `ok=false`：至少一个可比字段冲突（或请求有元数据但 body 完全读不到）；
  * - `checked=false`：没有任何可比字段（例如外部源文本），调用方按“无法校验”处理。
  *
- * 只做“有冲突才拒绝”，不对缺失字段过度推断：部分谱面/客户端会缺 mapper，
- * 不能因此把正确的 body 丢掉。
+ * 优先级：
+ * 1. 若同时存在 32 位 `frame.hash` 与 `bodyHash`（原始字节 MD5），以哈希一致为唯一真值；
+ * 2. 否则回退 `[Metadata]` 比对：只做“有冲突才拒绝”，不对缺失字段过度推断；
+ *    `BeatmapID`/`BeatmapSetID` 为 `0` 或 `-1` 时跳过；且当标题与难度名已确认匹配且无任何
+ *    文本元数据冲突时，不因 `.osu` 头内残留的旧 `BeatmapID`/`BeatmapSetID` 拒收正文。
  */
-export function beatmapTextMatchesFrame(osuText, frame) {
+export function beatmapTextMatchesFrame(osuText, frame, { bodyHash = "" } = {}) {
+    const expectedHash = normalizeHash(frame && frame.hash);
+    const actualHash = normalizeHash(bodyHash);
+    if (isMd5Hex(expectedHash) && isMd5Hex(actualHash)) {
+        return {
+            ok: actualHash === expectedHash,
+            checked: true,
+        };
+    }
+
     const metadata = parseOsuMetadataHeader(osuText);
     const expected = frame && frame.meta ? frame.meta : {};
-    let compared = 0;
+    let textCompared = 0;
+    let idCompared = 0;
     let missing = 0;
-    let mismatch = false;
+    let textMismatch = false;
+    let idMismatch = false;
+    let titleMatched = false;
+    let versionMatched = false;
 
     // Artist/Title 在 tosu 里可能给 `artist`（显示值/Unicode）而不是 `.osu` 的
     // `Artist`（原始 ASCII）；两边都接受 Unicode 变体，避免把正确 body 误杀。
     const compareMulti = (expectedValues, bodyValues) => {
         const wants = expectedValues.map(normMetaValue).filter(Boolean);
         if (wants.length === 0) {
-            return;
+            return "skipped";
         }
         const gots = bodyValues.map(normMetaValue).filter(Boolean);
         if (gots.length === 0) {
             missing += 1;
-            return;
+            return "missing";
         }
-        compared += 1;
+        textCompared += 1;
         if (!wants.some((want) => gots.includes(want))) {
-            mismatch = true;
+            textMismatch = true;
+            return "mismatch";
         }
+        return "matched";
     };
 
     compareMulti([expected.artist, expected.artistUnicode], [metadata.Artist, metadata.ArtistUnicode]);
-    compareMulti([expected.title, expected.titleUnicode], [metadata.Title, metadata.TitleUnicode]);
-    compareMulti([expected.version], [metadata.Version]);
+    titleMatched = compareMulti([expected.title, expected.titleUnicode], [metadata.Title, metadata.TitleUnicode]) === "matched";
+    versionMatched = compareMulti([expected.version], [metadata.Version]) === "matched";
     compareMulti([expected.mapper], [metadata.Creator]);
 
     const expectedId = normalizeText(frame && frame.id);
     const bodyId = normalizeText(metadata.BeatmapID);
-    if (expectedId && bodyId && bodyId !== "0") {
-        compared += 1;
+    if (expectedId && bodyId && bodyId !== "0" && bodyId !== "-1") {
+        idCompared += 1;
         if (bodyId !== expectedId) {
-            mismatch = true;
+            idMismatch = true;
         }
     }
 
     const expectedSet = normalizeText(frame && frame.set);
     const bodySet = normalizeText(metadata.BeatmapSetID);
     if (expectedSet && bodySet && bodySet !== "0" && bodySet !== "-1") {
-        compared += 1;
+        idCompared += 1;
         if (bodySet !== expectedSet) {
-            mismatch = true;
+            idMismatch = true;
         }
     }
+
+    const compared = textCompared + idCompared;
+    const hasStrongTextMatch = !textMismatch && titleMatched && versionMatched;
+    const mismatch = textMismatch || (idMismatch && !hasStrongTextMatch);
 
     if (mismatch) {
         return { ok: false, checked: true };

@@ -277,15 +277,7 @@ export function initGraphSection() {
     forEachGraphView(bindView);
 }
 
-/**
- * 全谱原文（供区间跑批切片）；contentKey 不匹配或为空时返回 null。
- *
- * `contentKey` 必须由调用方在**请求开始时**快照传入：分析途中切图时，
- * `state.lastBeatmapIdentity` 已经指向下一张图，再用它读写会把上一张
- * 图的原文写到下一张图的键下，后续所有重算都会拿到旧谱面。
- * `metaKey` 非空时还要与记录内保存的值一致（防止 path/id 键碰撞）。
- */
-export function getFullChartText(contentKey = "", metaKey = "") {
+function findFullChartEntry(contentKey = "", metaKey = "") {
     const key = String(contentKey || "");
     if (!key) {
         return null;
@@ -298,11 +290,28 @@ export function getFullChartText(contentKey = "", metaKey = "") {
     if (expectedMeta && entry.metaKey !== expectedMeta) {
         return null;
     }
-    return entry.text;
+    return entry;
+}
+
+/**
+ * 全谱原文（供区间跑批切片）；contentKey 不匹配或为空时返回 null。
+ *
+ * `contentKey` 必须由调用方在**请求开始时**快照传入：分析途中切图时，
+ * `state.lastBeatmapIdentity` 已经指向下一张图，再用它读写会把上一张
+ * 图的原文写到下一张图的键下，后续所有重算都会拿到旧谱面。
+ * `metaKey` 非空时还要与记录内保存的值一致（防止 path/id 键碰撞）。
+ */
+export function getFullChartText(contentKey = "", metaKey = "") {
+    return findFullChartEntry(contentKey, metaKey)?.text ?? null;
+}
+
+/** 与原文成对保存的原始字节 MD5（无记录或未记录时返回空串）。 */
+export function getFullChartHash(contentKey = "", metaKey = "") {
+    return findFullChartEntry(contentKey, metaKey)?.bodyHash ?? "";
 }
 
 /** 全谱跑批成功后写入原文（只在非区间跑批时调用；浏览器模式不占用内存）。 */
-export function rememberFullChartText(rawText, contentKey = "", metaKey = "") {
+export function rememberFullChartText(rawText, contentKey = "", metaKey = "", bodyHash = "") {
     if (!isShellRuntime()) {
         return;
     }
@@ -315,7 +324,11 @@ export function rememberFullChartText(rawText, contentKey = "", metaKey = "") {
     // 按 contentKey 存最近 MAX_STORED_TEXTS 张谱面：换图后再切回来（命中结果缓存、拿不到原文）
     // 仍能切片；只留一张会在「切图来回」后稳定触发 text-missing。
     fullChartTexts.delete(key);
-    fullChartTexts.set(key, { text, metaKey: String(metaKey || "").trim() });
+    fullChartTexts.set(key, {
+        text,
+        metaKey: String(metaKey || "").trim(),
+        bodyHash: String(bodyHash || "").trim().toLowerCase(),
+    });
     while (fullChartTexts.size > MAX_STORED_TEXTS) {
         fullChartTexts.delete(fullChartTexts.keys().next().value);
     }

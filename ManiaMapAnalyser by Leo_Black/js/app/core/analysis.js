@@ -96,6 +96,7 @@ import { fetchBeatmapTextWithRetry } from "../sources/beatmapFetchRetry.js";
 import {
     clearFullChartTexts,
     clearSection,
+    getFullChartHash,
     getFullChartText,
     getSectionRange,
     notifySectionAnalysis,
@@ -103,8 +104,23 @@ import {
 } from "../graph/section.js";
 import {
     beatmapTextMatchesFrame,
+    md5Hex,
     parseBeatmapIdentityFrame,
 } from "./beatmapIdentity.js";
+
+async function readBeatmapResponse(response) {
+    if (typeof response?.arrayBuffer === "function") {
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        return {
+            text: new TextDecoder("utf-8").decode(bytes),
+            bodyHash: md5Hex(bytes),
+        };
+    }
+    return {
+        text: await response.text(),
+        bodyHash: "",
+    };
+}
 import { sliceOsuTextByTimeRange } from "../../parser/osuTimeSlice.js";
 import { columnMapFromOsuText, columnTransformFromState, remapOsuTextColumns } from "../../parser/modColumnRemap.js";
 
@@ -537,14 +553,14 @@ export async function fetchBeatmapFile(reason) {
     // 请求开始时快照的 frame 是唯一可信身份；fetch 回来的 .osu 必须与它一致。
     // 不一致 = 请求期间已切图（端点按“当前谱面”供奉），丢弃本次 body：
     // 不 remember、不渲染、不写缓存，等新图的帧触发下一次分析。
-    const acceptFetchedText = (text, { markVerified = true } = {}) => {
+    const acceptFetchedText = (text, { markVerified = true, bodyHash = "" } = {}) => {
         if (!text) {
             return false;
         }
         if (!requestFrame.identity) {
             return true;
         }
-        const check = beatmapTextMatchesFrame(text, requestFrame);
+        const check = beatmapTextMatchesFrame(text, requestFrame, { bodyHash });
         if (!check.ok) {
             console.warn("[mma] beatmap file identity mismatch; discarding", {
                 requestIdentity,
@@ -560,14 +576,15 @@ export async function fetchBeatmapFile(reason) {
         return check.ok;
     };
     // 端点在换图瞬间可能仍供奉上一张图；没有新的身份帧时不会自动再跑分析。
-    // 有限重试（最多 3 次，换图/成功后归零），避免持续错图时无限请求。
+    // 有限重试（最多 3 次，换图/成功后归零），避免持续错图时无限请求；耗尽后交给错误态而非卡死在加载中。
     const retryIdentityMismatch = () => {
         const retries = state.identityMismatchRetries || 0;
         if (retries >= 3) {
-            return;
+            return false;
         }
         state.identityMismatchRetries = retries + 1;
         scheduleRecompute("beatmap identity mismatch", true);
+        return true;
     };
     // 外部源请求上下文快照（result 帧 finally 汇合用；沿用请求序号本地快照模式）。
     // ⚠️ 区间跑批不消费 pendingSource*：那份文本/请求号属于外部源帧自己的跑批，
@@ -727,6 +744,7 @@ export async function fetchBeatmapFile(reason) {
     try {
         let parsedInfo = null;
         let rawText = null;
+        let rawBodyHash = "";
         let analysisText = null;
         // 主分析实际使用的列映射（含 MR-only）；RD 胶囊只消费其中 seed 有效的那一份。
         let analysisColumnMap = null;
@@ -752,8 +770,10 @@ export async function fetchBeatmapFile(reason) {
         } else if (isSectionRun) {
             // 区间分析：优先复用某次全谱跑批留下的原文（外部源没有可重抓的端点）。
             rawText = getFullChartText(requestContentKey, requestMetaKey);
-            if (rawText && !acceptFetchedText(rawText)) {
+            rawBodyHash = rawText ? getFullChartHash(requestContentKey, requestMetaKey) : "";
+            if (rawText && !acceptFetchedText(rawText, { bodyHash: rawBodyHash })) {
                 rawText = null;
+                rawBodyHash = "";
             }
             if (!rawText && (state.activeSource ?? "osu") === "osu") {
                 // 原文缓存未命中（切图来回被淘汰等）：osu 端点还在，直接抓一次整谱再切片。
@@ -765,13 +785,14 @@ export async function fetchBeatmapFile(reason) {
                 if (!response.ok) {
                     throw new Error(`Request failed with status ${response.status}`);
                 }
-                rawText = await response.text();
+                ({ text: rawText, bodyHash: rawBodyHash } = await readBeatmapResponse(response));
                 if (isStaleRequest()) return;
-                if (rawText && !acceptFetchedText(rawText)) {
+                if (rawText && !acceptFetchedText(rawText, { bodyHash: rawBodyHash })) {
                     rawText = null;
+                    rawBodyHash = "";
                 }
                 if (rawText) {
-                    rememberFullChartText(rawText, requestContentKey, requestMetaKey);
+                    rememberFullChartText(rawText, requestContentKey, requestMetaKey, rawBodyHash);
                 }
             }
             if (!rawText) {
@@ -782,9 +803,11 @@ export async function fetchBeatmapFile(reason) {
         } else {
             // osu 同图重算优先复用原文；外部源已在上面使用当前帧的转换结果。
             rawText = getFullChartText(requestContentKey, requestMetaKey);
+            rawBodyHash = rawText ? getFullChartHash(requestContentKey, requestMetaKey) : "";
             // 缓存的原文也要过一遍内容校验：metaKey 只能证明元信息一致，不能证明文本没被错误写入过。
-            if (rawText && !acceptFetchedText(rawText)) {
+            if (rawText && !acceptFetchedText(rawText, { bodyHash: rawBodyHash })) {
                 rawText = null;
+                rawBodyHash = "";
             }
             if (!rawText) {
                 // 壳离线页（24061）无 tosu 数据面且无原生传输时任何 osu 抓取都守卫：Waiting 而非报错。
@@ -804,16 +827,18 @@ export async function fetchBeatmapFile(reason) {
                     throw new Error(`Request failed with status ${response.status}`);
                 }
 
-                rawText = await response.text();
+                ({ text: rawText, bodyHash: rawBodyHash } = await readBeatmapResponse(response));
                 if (isStaleRequest()) return;
                 if (!rawText || !rawText.trim()) {
                     throw new Error("Empty beatmap content.");
                 }
                 // 端点供奉的是“请求时的当前谱面”，可能已不是 requestFrame 那张图。
-                // 校验失败直接放弃本次 body（不渲染/不缓存），并做一次有限重试；
-                // 若仍是错图，等新图的帧触发重算。
-                if (!acceptFetchedText(rawText)) {
-                    retryIdentityMismatch();
+                // 校验失败直接放弃本次 body（不渲染/不缓存），并做有限重试；
+                // 耗尽重试后报错退出加载态，避免状态栏永远卡在 loading。
+                if (!acceptFetchedText(rawText, { bodyHash: rawBodyHash })) {
+                    if (!retryIdentityMismatch()) {
+                        throw new Error("Beatmap file identity mismatch.");
+                    }
                     return;
                 }
             }
@@ -823,7 +848,7 @@ export async function fetchBeatmapFile(reason) {
         // 全谱跑批成功后留存原文：区间跑批切片要用（外部源无端点可重抓）。
         // 缓存命中的那轮 rawText 为 null：绝不能拿 null 覆盖已有原文。
         if (!isSectionRun && rawText && !externalText) {
-            rememberFullChartText(rawText, requestContentKey, requestMetaKey);
+            rememberFullChartText(rawText, requestContentKey, requestMetaKey, rawBodyHash);
         }
         // RD 列置换胶囊与主分析共用同一份 map：从请求开始快照的 transform 和
         // 原始谱面文本解析。缓存命中时 rawText 为 null，用快照保留的原文；
@@ -1687,13 +1712,15 @@ export async function fetchBeatmapFile(reason) {
                     });
                     if (isStaleRequest() || response === null) return;
                     if (response.ok) {
-                        laneAccText = await response.text();
+                        let laneAccBodyHash = "";
+                        ({ text: laneAccText, bodyHash: laneAccBodyHash } = await readBeatmapResponse(response));
                         if (isStaleRequest()) return;
-                        if (laneAccText && !acceptFetchedText(laneAccText, { markVerified: false })) {
+                        if (laneAccText && !acceptFetchedText(laneAccText, { markVerified: false, bodyHash: laneAccBodyHash })) {
                             laneAccText = null;
+                            laneAccBodyHash = "";
                         }
                         if (laneAccText) {
-                            rememberFullChartText(laneAccText, requestContentKey, requestMetaKey);
+                            rememberFullChartText(laneAccText, requestContentKey, requestMetaKey, laneAccBodyHash);
                         }
                     }
                 } catch {
