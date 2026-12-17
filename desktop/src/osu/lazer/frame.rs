@@ -515,7 +515,7 @@ fn read_live_time(
         return None;
     };
     match read_f64(source, address) {
-        Some(value) if value.is_finite() && value.abs() <= LIVE_TIME_MAX_MS => {
+        Some(value) if live_time_value_is_sane(value) => {
             Some(value.round() as i32)
         }
         _ => {
@@ -523,6 +523,13 @@ fn read_live_time(
             None
         }
     }
+}
+
+/// 合法 `CurrentTime` 只能是 0（未启动）或 >= 0.5ms；次正规数通常是把 bool 位或指针位当 f64 读了。
+fn live_time_value_is_sane(value: f64) -> bool {
+    value.is_finite()
+        && value.abs() <= LIVE_TIME_MAX_MS
+        && (value == 0.0 || value.abs() >= 0.5)
 }
 
 fn field_i32(
@@ -1442,5 +1449,15 @@ mod tests {
         let read = read_mod_settings(&memory, da, fields, &section);
         assert!(!read.complete, "读不到 CurrentNumber 必须 fail-closed");
         assert_eq!(read.overall_difficulty, None);
+    }
+
+    #[test]
+    fn live_time_rejects_subnormal_wrong_object_reads() {
+        assert!(live_time_value_is_sane(0.0));
+        assert!(live_time_value_is_sane(0.5));
+        assert!(live_time_value_is_sane(24137.2527));
+        assert!(!live_time_value_is_sane(3.25e-319));
+        assert!(!live_time_value_is_sane(f64::NAN));
+        assert!(!live_time_value_is_sane(LIVE_TIME_MAX_MS + 1.0));
     }
 }

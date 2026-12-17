@@ -18,7 +18,7 @@ osu!lazer 偏移表是由 `tools/lazer-offsets-gen`（或桌面壳内置的 Live
 - stable / ppysb 表在 JSON 顶层携带 `"revision": <u64>`；旧表缺省为 `0`。
 - lazer 表不额外存 `revision`，由 `lazer_version` 推导：`2026.1117` → `20261117`（`lazer_table::lazer_revision_from_version`）。
 - `manifest.json` 的 schema_version 为 `3`，除每张表的 `signature` 外还必须有 `manifest_signature`；它签的是去掉该字段后的 canonical JSON，用于绑定 `updated_at`、表列表与每张表的元数据。
-- `manifest.json` 的每张表也带 `revision`，必须与表内容一致；远端更新先比较 revision，再决定是否落盘。
+- `manifest.json` 的每张表也带 `revision`，必须与表内容一致；远端更新先比较 revision，再决定是否落盘。revision 相同但远端表与本地同 revision 候选的 SHA-256 不同时，也允许覆盖写一次：用于修复 Live Generator 重生成出的同版本坏表（不视为降级）；同内容或更旧才跳过。
 - 远端更新只接受 `client` 为 `stable` / `lazer` / `ppysb`、文件名是单一 basename 的清单条目；manifest 与表 JSON 必须保持 LF 字节，签名按精确字节校验。
 
 ### 1.1 播放时钟链（`beatmap.time.live`）
@@ -31,7 +31,7 @@ OsuGameDesktop.beatmapClock
   → InterpolatingFramedClock.<CurrentTime>k__BackingField
 ```
 
-读侧在加载偏移表时会现场解一次这条链做结构自证（`lazer/resolve.rs::table_probe`）：`<CurrentTime>` 必须是有限的毫秒值，且只能是 `0`（时钟未启动）或 `>= 0.5ms` 的真实读数。lazer 更新后 `OsuGameDesktop` 的字段会整体后移；如果表里的 `beatmapClock` 还是旧位移，这一跳会落到别的托管对象上，读到的 8 字节只是指针位，作为 double 是次正规小数，`round()` 后恒为 0——表现就是图表游标一直停在谱面起点。该自证会拒绝这类表，并优先选择同键候选里能解出真实时钟的那一张（例如随包修正表而不是 APPDATA 里的旧缓存）。若现场自证暂时不可用（例如 lazer 尚未进入可读时钟状态），同键候选按可选段完整度比较；完整度也相同时优先候选目录中靠后的随包目录，避免 APPDATA 旧表重新获胜。
+读侧在加载偏移表时会现场解一次这条链做结构自证（`lazer/resolve.rs::table_probe`）：`<CurrentTime>` 必须是有限的毫秒值，且只能是 `0`（时钟未启动）或 `>= 0.5ms` 的真实读数。lazer 更新会让链上**任意一跳**的字段移位：2026.1117 移的是 `OsuGameDesktop.beatmapClock`（1240→1248），2026.1215 的 PR #39259 给 `FramedBeatmapClock` 新增 `onlineOffsetClock` 后移的是 `interpolatedTrack`（560→568）。读到的 8 字节落错对象时往往是次正规小数，`round()` 后恒为 0——表现就是图表游标一直停在谱面起点。该自证会拒绝这类表，并优先选择同键候选里能解出真实时钟的那一张（例如随包修正表而不是 APPDATA 里的旧缓存）。若现场自证暂时不可用（例如 lazer 尚未进入可读时钟状态），同键候选按可选段完整度比较；完整度也相同时优先候选目录中靠后的随包目录，避免 APPDATA 旧表重新获胜。
 
 示例骨架：
 
@@ -148,7 +148,7 @@ OsuGameDesktop.beatmapClock
   → InterpolatingFramedClock.<CurrentTime>k__BackingField
 ```
 
-When loading a table the reader resolves this chain once as a structural proof (`lazer/resolve.rs::table_probe`): `<CurrentTime>` must be a finite millisecond value and either `0` (clock not started) or a real reading `>= 0.5ms`. After a lazer update the `OsuGameDesktop` fields shift; a stale `beatmapClock` offset lands on a different managed object, and its pointer bits read as a subnormal double that rounds to 0 — the graph cursor then stays pinned at the chart start. The proof rejects such tables and prefers the same-key candidate that resolves a real clock (for example the corrected bundled table over a stale APPDATA cache). When the proof is temporarily unavailable (for example lazer is not yet in a readable clock state), same-key candidates fall back to optional-section completeness; on a tie, the later bundled candidate wins so the old APPDATA table cannot take over again.
+When loading a table the reader resolves this chain once as a structural proof (`lazer/resolve.rs::table_probe`): `<CurrentTime>` must be a finite millisecond value and either `0` (clock not started) or a real reading `>= 0.5ms`. A lazer update can shift any hop in the chain: 2026.1117 moved `OsuGameDesktop.beatmapClock` (1240→1248), while 2026.1215 added `onlineOffsetClock` to `FramedBeatmapClock` (PR #39259) and moved `interpolatedTrack` (560→568). Reading a shifted offset lands on a different managed object as a subnormal double that rounds to 0 — the graph cursor then stays pinned at the chart start. The proof rejects such tables and prefers the same-key candidate that resolves a real clock (for example the corrected bundled table over a stale APPDATA cache). When the proof is temporarily unavailable (for example lazer is not yet in a readable clock state), same-key candidates fall back to optional-section completeness; on a tie, the later bundled candidate wins so the old APPDATA table cannot take over again.
 
 ## 2. The `mods` Section
 

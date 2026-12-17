@@ -96,6 +96,7 @@ temp/lazer-offsets-gen.exe live --out %TEMP%\lazer-offsets-gen\live1 --json
 - **零 .NET SDK / dotnet-dump**：只读 ECMA-335 元数据（`ilmeta.rs`）与目标进程内存，不调用任何外部分析器；
 - **零挂起**：只用 `PROCESS_VM_READ | PROCESS_QUERY_INFORMATION` 打开进程，不挂起任何线程；
 - **活体自校验门（Live Validation Gate）**：只有三条链全部**当场解出真值**才允许落盘 —— ①锚点 + `GAME_BASE_HOPS` 解出 GameBase 且 vtable 有效；②`GameBase → Beatmap → WorkingBeatmap → BeatmapInfo → MD5Hash` 成功解出 32 位 hex MD5；③`ScreenStack → top screen` 反查到有效 TypeDef RID 与类型名。任一条不成立即拒绝出表。
+- **基础段不是实测的**：`serde_json_table()` 的 `types`（含 `FramedBeatmapClock.interpolatedTrack`）是硬编码模板，`live` 只现场测 `results` / `mods` / `score`。lazer 更新后必须按新旧 `osu.Game.dll` 的实际字段布局复核这些常量（2026.1215 的 PR #39259 使 `interpolatedTrack` 从 560 移到 568）。
 
 ### `live` 的 `results` 段（结算屏判定数）
 

@@ -517,6 +517,30 @@ fn merge_preserved_sections(generated: &str, existing: &str) -> String {
 }
 
 #[cfg(all(test, windows))]
+mod serde_json_table_tests {
+    use super::*;
+
+    #[test]
+    fn lazer_2026_1215_clock_offsets_match_the_build_layout() {
+        let json = serde_json_table(
+            "2026.1215.0.0",
+            "10.0.16",
+            "x64",
+            0,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            "00000000000000000000000000000000",
+            0,
+            None,
+            None,
+            None,
+        );
+        assert!(json.contains("\"interpolatedTrack\": 568"));
+        assert!(!json.contains("\"interpolatedTrack\": 560"));
+    }
+}
+
+#[cfg(all(test, windows))]
 mod preserve_tests {
     use super::merge_preserved_sections;
 
@@ -2417,7 +2441,8 @@ fn serde_json_table(
     out.push_str("      \"<OnlineID>k__BackingField\": 48\n");
     out.push_str("    },\n");
     out.push_str("    \"osu.Game.Beatmaps.FramedBeatmapClock\": {\n");
-    out.push_str("      \"interpolatedTrack\": 560\n");
+    // 2026.1215：FramedBeatmapClock 新增 onlineOffsetClock，interpolatedTrack 560 -> 568。
+    out.push_str("      \"interpolatedTrack\": 568\n");
     out.push_str("    },\n");
     out.push_str("    \"osu.Game.Beatmaps.WorkingBeatmapCache+BeatmapManagerWorkingBeatmap\": {\n");
     out.push_str("      \"BeatmapInfo\": 8,\n");

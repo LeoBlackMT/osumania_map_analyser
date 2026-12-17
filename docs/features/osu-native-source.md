@@ -82,7 +82,7 @@ lazer 是托管进程（osu! 每周级更新），**字段偏移只能从目标�
    - 壳内固化 Master 公钥（32 字节 Ed25519 公钥）。
    - 提供 `POST /offsets/update` 端点，从官方源获取 `manifest.json`；schema 3 要求 `manifest_signature`（对去掉该字段后的 canonical JSON 签名，绑定 `updated_at`、表列表与每张表的元数据），并逐表校验 SHA-256 与 Ed25519 签名。
    - 清单只接受 `client` 为 `stable` / `lazer` / `ppysb`，`filename` 必须是安全 basename；表 JSON 与 manifest 必须保持 LF；下载带连接/总超时、重试与大小上限。
-   - 版本门使用单调 `revision`：stable/ppysb 的 revision 写在表 JSON 内，lazer 由 `lazer_version` 推导；只有远端 revision 严格更高时才原子写入 `%APPDATA%\ManiaMapAnalyser\offsets\`，相等或更旧只计 `skipped`。手动按钮与每日检查共用更新锁。
+   - 版本门使用单调 `revision`：stable/ppysb 的 revision 写在表 JSON 内，lazer 由 `lazer_version` 推导；远端 revision 严格更高时原子写入 `%APPDATA%\ManiaMapAnalyser\offsets\`。同 revision 但远端表与本地同 revision 候选内容不同时也允许写入一次（用于修复 Live Generator 重生成出的同版本坏表，不视为降级）；更旧或内容相同的同 revision 只计 `skipped`。手动按钮与每日检查共用更新锁。
    - 下载、验签、schema、revision 或写盘失败会按表返回 `partial` / `error`（含失败文件名与阶段），不再静默成功；无网络时返回 `offline_fallback` 并保留本地/随包表。
 5. **stable 维护者专用探测生成器**：
    - `tools/stable-offsets-gen/main.rs`：针对 32 位 `osu!.exe` 执行签名扫描与自证验证，全自动导出符合 `mma-offset-v2` 格式的稳定版特征表；生成时写入当前 UTC 日期作为 `revision`，同一天多次发布可用 `--revision` 手动递增。

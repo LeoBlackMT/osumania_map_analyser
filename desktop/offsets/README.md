@@ -4,7 +4,7 @@
 
 > **提示**：发行包已内置适配主流版本的配置文件。启动 `mma-shell.exe` 后会自动识别并匹配游戏版本，**日常游玩通常不需要进行任何手动配置**。
 
-> **回放暂停**：看回放时如果右下角显示 `Pause Data Unavailable`，说明当前 lazer 版本的偏移表缺少回放哈希字段（`score_hash`）、该成绩没有回放文件，或成绩来自 **2025.816.0 之前**的 lazer（那时只记录暂停次数、不记录时间点）。2026.921 的偏移表已移除（该构建原生读取不可用、回落 tosu）；2026.1005 / 2026.1115 / 2026.1117 已包含。需要该功能时，可在游玩/回放中与结算屏各运行一次 `gen.exe` 重新生成表（见下文「方式三」）。
+> **回放暂停**：看回放时如果右下角显示 `Pause Data Unavailable`，说明当前 lazer 版本的偏移表缺少回放哈希字段（`score_hash`）、该成绩没有回放文件，或成绩来自 **2025.816.0 之前**的 lazer（那时只记录暂停次数、不记录时间点）。2026.921 的偏移表已移除（该构建原生读取不可用、回落 tosu）；2026.1005 / 2026.1115 / 2026.1117 / 2026.1215 已包含。需要该功能时，可在游玩/回放中与结算屏各运行一次 `gen.exe` 重新生成表（见下文「方式三」）。
 
 ## 目录结构
 
@@ -29,7 +29,7 @@ offsets/
 ### 方式一：在设置中检查更新（推荐，最简单）
 1. 按 `Ctrl+Shift+S` 打开桌面壳设置面板。
 2. 进入 **Memory Offsets Management**（内存偏移表管理）。
-3. 点击 **Check Remote Updates**（检查远端更新），程序会自动拉取并更新官方适配表。若部分表验签/schema 失败，设置页会显示失败文件名，不再静默显示成功。
+3. 点击 **Check Remote Updates**（检查远端更新），程序会自动拉取并更新官方适配表。若此前对同一版本跑过 Live Generator 留下了同版本坏表（revision 相同但内容不同），也会用官方表替换。若部分表验签/schema 失败，设置页会显示失败文件名，不再静默显示成功。
 
 ### 方式二：在设置中自动生成
 1. 启动 osu!lazer 并停留在选歌界面或主菜单。
@@ -65,7 +65,7 @@ This directory contains configuration files and helper tools used by the desktop
 
 > **Note**: Bundled offset tables already support common versions of osu!stable and osu!lazer. When `mma-shell.exe` starts, it automatically matches the game client. **No manual configuration is required under normal use.**
 
-> **Replay pauses**: if the overlay shows `Pause Data Unavailable` while watching a replay, the offset table for this lazer build lacks the replay hash fields (`score_hash`), the score has no replay file, or the score was produced by a lazer build **older than 2025.816.0** (those only stored a pause count, not timestamps). The 2026.921 offset tables were removed (that build falls back to tosu); 2026.1005 / 2026.1115 / 2026.1117 do. To enable the feature, run `gen.exe` once during play/replay and once at the results screen (see "Method 3" below).
+> **Replay pauses**: if the overlay shows `Pause Data Unavailable` while watching a replay, the offset table for this lazer build lacks the replay hash fields (`score_hash`), the score has no replay file, or the score was produced by a lazer build **older than 2025.816.0** (those only stored a pause count, not timestamps). The 2026.921 offset tables were removed (that build falls back to tosu); 2026.1005 / 2026.1115 / 2026.1117 / 2026.1215 do. To enable the feature, run `gen.exe` once during play/replay and once at the results screen (see "Method 3" below).
 
 ## Directory Layout
 
@@ -84,7 +84,7 @@ When osu!lazer updates and the shell can no longer read game data, use one of th
 ### Method 1: Check Remote Updates (Recommended)
 1. Press `Ctrl+Shift+S` to open the shell settings panel.
 2. Go to **Memory Offsets Management**.
-3. Click **Check Remote Updates** to download the latest official offset tables. If some tables fail signature/schema checks, the settings panel now shows the failing filenames instead of reporting a silent success.
+3. Click **Check Remote Updates** to download the latest official offset tables. If a same-version bad table was left behind by Live Generator (same revision but different content), the official table replaces it. If some tables fail signature/schema checks, the settings panel now shows the failing filenames instead of reporting a silent success.
 
 ### Method 2: Live Generator in Settings
 1. Keep osu!lazer running on the song select screen or main menu.
