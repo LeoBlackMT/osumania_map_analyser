@@ -281,7 +281,7 @@ fn clock_value_is_sane(value: f64) -> bool {
 
 #[cfg(test)]
 mod clock_probe_tests {
-    use super::{clock_value_is_sane, LIVE_TIME_MAX_MS};
+    use super::{clock_value_is_sane, OffsetTable, LIVE_TIME_MAX_MS};
 
     #[test]
     fn clock_value_accepts_zero_and_real_milliseconds() {
@@ -297,6 +297,19 @@ mod clock_probe_tests {
         assert!(!clock_value_is_sane(f64::NAN));
         assert!(!clock_value_is_sane(f64::INFINITY));
         assert!(!clock_value_is_sane(LIVE_TIME_MAX_MS + 1.0));
+    }
+
+    #[test]
+    fn bundled_2026_1215_table_has_the_correct_clock_offset() {
+        let table = OffsetTable::load(
+            include_str!("../../../offsets/lazer/2026.1215.0.0__10.0.16__x64.json").as_bytes(),
+        )
+        .expect("load bundled 2026.1215 table");
+        let fields = table
+            .types
+            .get("osu.Game.Beatmaps.FramedBeatmapClock")
+            .expect("FramedBeatmapClock fields");
+        assert_eq!(fields.get("interpolatedTrack"), Some(&568));
     }
 }
 

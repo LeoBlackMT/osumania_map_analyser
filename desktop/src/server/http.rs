@@ -14,6 +14,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
+use sha2::{Digest, Sha256};
 
 pub fn spawn_http_ws(shared: Arc<Shared>, listener: TcpListener) {
     thread::spawn(move || {
@@ -971,8 +972,7 @@ fn table_info_is_newer(candidate: &LocalTableInfo, current: &LocalTableInfo) -> 
     crate::osu::offsets::version_is_newer(&candidate.version, &current.version)
 }
 
-fn local_table_info(client: &str, filename: &str) -> LocalTableInfo {
-    let mut best = embedded_table_info(client);
+fn local_table_candidate_paths(client: &str, filename: &str) -> Vec<std::path::PathBuf> {
     let mut paths = vec![crate::osu::offsets::remote_table_path(client, filename)];
 
     if let Ok(dir) = std::env::var("MMA_OFFSETS_DIR") {
@@ -997,8 +997,12 @@ fn local_table_info(client: &str, filename: &str) -> LocalTableInfo {
             }
         }
     }
+    paths
+}
 
-    for path in paths {
+fn local_table_info(client: &str, filename: &str) -> LocalTableInfo {
+    let mut best = embedded_table_info(client);
+    for path in local_table_candidate_paths(client, filename) {
         if let Some(candidate) = read_table_info(&path, client) {
             if table_info_is_newer(&candidate, &best) {
                 best = candidate;
@@ -1006,6 +1010,32 @@ fn local_table_info(client: &str, filename: &str) -> LocalTableInfo {
         }
     }
     best
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    format!("{:x}", hasher.finalize())
+}
+
+/// 同一 revision 的坏源表修复：远端表必须与本地同 revision 候选之一内容不同。
+fn same_revision_needs_refresh(local_same_revision_hashes: &[String], remote_sha256: &str) -> bool {
+    !local_same_revision_hashes.is_empty()
+        && !local_same_revision_hashes
+            .iter()
+            .any(|hash| hash.eq_ignore_ascii_case(remote_sha256))
+}
+
+fn local_same_revision_hashes(client: &str, filename: &str, remote_revision: u64) -> Vec<String> {
+    local_table_candidate_paths(client, filename)
+        .into_iter()
+        .filter_map(|path| {
+            let info = read_table_info(&path, client)?;
+            (info.revision == remote_revision)
+                .then(|| fs::read(&path).ok().map(|bytes| sha256_hex(&bytes)))
+                .flatten()
+        })
+        .collect()
 }
 
 fn read_remote_table_info(client: &str, content: &[u8]) -> Result<LocalTableInfo, String> {
@@ -1278,6 +1308,11 @@ pub fn check_and_apply_remote_offsets(manifest_url: &str) -> serde_json::Value {
         let local_info = local_table_info(&table.client, &table.filename);
         let should_update = if remote_revision > 0 && local_info.revision > 0 {
             crate::osu::offsets::revision_is_newer(remote_revision, local_info.revision)
+                || (remote_revision == local_info.revision
+                    && same_revision_needs_refresh(
+                        &local_same_revision_hashes(&table.client, &table.filename, remote_revision),
+                        &table.sha256,
+                    ))
         } else if table.client == "stable" || table.client == "ppysb" {
             push_offsets_error(
                 &mut errors,
@@ -1358,3 +1393,18 @@ mod cors_tests {
     }
 }
 
+#[cfg(test)]
+mod offsets_update_tests {
+    use super::same_revision_needs_refresh;
+
+    #[test]
+    fn same_revision_only_refreshes_when_local_content_differs() {
+        let remote = "a".repeat(64);
+        let other = "b".repeat(64);
+        assert!(same_revision_needs_refresh(&[other.clone()], &remote));
+        assert!(!same_revision_needs_refresh(&[remote.clone()], &remote));
+        assert!(!same_revision_needs_refresh(&[remote.clone(), other.clone()], &remote));
+        assert!(!same_revision_needs_refresh(&[], &remote));
+        assert!(!same_revision_needs_refresh(&[remote.to_uppercase()], &remote));
+    }
+}
