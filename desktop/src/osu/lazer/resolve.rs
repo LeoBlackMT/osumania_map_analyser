@@ -311,6 +311,26 @@ mod clock_probe_tests {
             .expect("FramedBeatmapClock fields");
         assert_eq!(fields.get("interpolatedTrack"), Some(&568));
     }
+
+    #[test]
+    fn bundled_2026_1223_table_has_the_correct_offsets() {
+        let table = OffsetTable::load(
+            include_str!("../../../offsets/lazer/2026.1223.1.0__10.0.16__x64.json").as_bytes(),
+        )
+        .expect("load bundled 2026.1223.1 table");
+        let fields = table
+            .types
+            .get("osu.Desktop.OsuGameDesktop")
+            .expect("OsuGameDesktop fields");
+        assert_eq!(fields.get("<ScreenStack>k__BackingField"), Some(&1592));
+        assert_eq!(fields.get("beatmapClock"), Some(&1256));
+        assert_eq!(table.screen_state_for("osu.Game.Screens.RankingV2.SoloResultsScreenV2"), Some("resultScreen"));
+        let results = table.results().expect("results section");
+        assert_eq!(results.score_offset, 944);
+        assert_eq!(results.score_bindable_value_offset, Some(32));
+        assert_eq!(results.player_offset, Some(1008));
+        assert_eq!(results.score_hash, Some(64));
+    }
 }
 
 pub fn vtable_witness_note(table: &OffsetTable, observed: u64) -> String {

@@ -106,6 +106,8 @@ temp/lazer-offsets-gen.exe live --out %TEMP%\lazer-offsets-gen\live1 --json
 2. **运行时定位**（活进程）：结算屏对象里"前一槽 Bindable、本槽 ScoreInfo、后一槽 ScorePanelList"的槽 = `score_offset`；`ScoreInfo` 里"本槽与下一槽都是判定形状的 JSON 字符串"的第一枚 = `statistics_offset`；`<VerticalScrollContent>` 后一槽的 `*Player` = `player_offset`。每个偏移必须**唯一命中**，否则整段不写；
 3. **活体自校验**：用测出的偏移把 `StatisticsJson` 再读一遍，摘要（`miss=/meh=/ok=/good=/great=/perfect=`）进表的 `results.witness` 与 `--json` 输出。
 
+> 2026.1223 起默认结算屏是 `osu.Game.Screens.RankingV2.SoloResultsScreenV2`（旧 `ResultsScreen` 仍在）。V2 没有 direct `ScoreInfo` 字段：它的 `score` 是 `Bindable<IScoreInfo>`。`discover_results` 扫描 `Bindable` 对象内唯一指向 `ScoreInfo` 的 `value` 槽，得到 `score_offset` + `score_bindable_value_offset`（2026.1223 实测 944 / 32）；`player_offset` 用类型名含 `Player` 的唯一槽（1008）兜底。旧屏的 direct `Score` 槽仍优先。
+
 用法（**在结算屏上**执行；真实游玩或回放结束都行）：
 
 ```powershell

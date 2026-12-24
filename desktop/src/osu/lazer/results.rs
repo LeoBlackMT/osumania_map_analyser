@@ -109,7 +109,7 @@ pub fn read_results(
         read.gap("string-layout");
         return read;
     };
-    let Some(score) = read_ptr_field(source, screen, results.score_offset) else {
+    let Some(score) = resolve_score_object(source, screen, results) else {
         read.gap("read-Score");
         return read;
     };
@@ -243,6 +243,16 @@ pub fn read_dictionary_hits(
     Some(hits)
 }
 
+/// 结算屏 → `ScoreInfo`：旧 `ResultsScreen.Score` 直接指向 ScoreInfo；
+/// V2 `SoloResultsScreenV2` 的 `score` 是 `Bindable<IScoreInfo>`，再读 `Bindable<T>.value`。
+fn resolve_score_object(source: &dyn Source, screen: u64, results: &ResultsSection) -> Option<u64> {
+    let score_or_bindable = read_ptr_field(source, screen, results.score_offset)?;
+    match results.score_bindable_value_offset {
+        Some(value_offset) => read_ptr_field(source, score_or_bindable, value_offset),
+        None => Some(score_or_bindable),
+    }
+}
+
 /// 活成绩的判定字典（`Dictionary<HitResult,int>`）。
 ///
 /// 读法：`ScoreInfo.statistics_dict_offset` → 字典对象；`dict_entries_offset` → entry 数组；
@@ -348,6 +358,7 @@ mod tests {
         }
         ResultsSection {
             score_offset: 0x30,
+            score_bindable_value_offset: None,
             statistics_offset: Some(0x58),
             player_offset: None,
             statistics_dict_offset: Some(0x80),
@@ -479,5 +490,24 @@ mod tests {
         assert!(hits.is_some());
         assert_eq!(hits.unwrap(), Hits::default());
         assert!(read_dictionary_hits(&memory, dict, 0x10, &results.hit_result_values, false).is_none());
+    }
+
+    #[test]
+    fn score_bindable_value_resolves_to_score_info() {
+        const BASE: u64 = 0x1000_0000;
+        let mut image = vec![0u8; 0x4000];
+        let screen = BASE + 0x100;
+        let bindable = BASE + 0x1000;
+        let score = BASE + 0x2000;
+        put_q(&mut image, BASE, screen + 0x30, bindable);
+        put_q(&mut image, BASE, bindable + 0x20, score);
+        let memory = Mem { base: BASE, bytes: image };
+
+        let mut results = dict_results();
+        results.score_bindable_value_offset = Some(0x20);
+        assert_eq!(resolve_score_object(&memory, screen, &results), Some(score));
+
+        results.score_bindable_value_offset = None;
+        assert_eq!(resolve_score_object(&memory, screen, &results), Some(bindable));
     }
 }

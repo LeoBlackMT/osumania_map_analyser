@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "updated_at": "2026-12-17T12:41:47Z",
+  "updated_at": "2026-12-24T05:42:47Z",
   "tables": [
     {
       "filename": "2026.1005.0.0__10.0.12__x64.json",
@@ -43,6 +43,16 @@
       "signature": "77ab26283047cd50207e63483ef67da63e3acf27b64121909eb01f26552ddc84a8e2ccdfcf82a88c8746d84a7c65fd60694c797a6415552fa43db0f600c9490b"
     },
     {
+      "filename": "2026.1223.1.0__10.0.16__x64.json",
+      "client": "lazer",
+      "game_version": "2026.1223.1.0",
+      "runtime_version": "10.0.16",
+      "arch": "x64",
+      "revision": 20261223,
+      "sha256": "6935a1c9d9ea614d0b27eec4ab2b118fec947e3df6edcc7527edf1bec3803dbb",
+      "signature": "c6d4567ca7d943c546a5a0863d580f419004ce1604a0d6c5cc5da9e723e89d2e785466e137ec1ee2cd6598d04668d60fe0c9e736930f6c031913f65134effc04"
+    },
+    {
       "filename": "ppysb__x86.json",
       "client": "ppysb",
       "game_version": "ppysb-latest",
@@ -63,5 +73,5 @@
       "signature": "7b5ed56fe574868b19db53c549c7697fa90fd908cc0bd1f92a8edd5215cff6d6714e5e4e61916051d61d63401be7acfb13379b9825877e4b8f1f4b99893ace0a"
     }
   ],
-  "manifest_signature": "080620f514496fc25bfa15eb8197e22e8a160a44df6c0e7d0814bee6e5aaad1534276a5ac76541a92b6e9a665283069a21af765d455df8ee4dee71bb22a0a30d"
+  "manifest_signature": "0dbe7967d30eeff77016c9a17d6310c64b41a42284e57d8f680e7e85bbd06ff8ef0d8f91df5ba1b08e9b36955bde6db8ce53929451f96d94e8625f9f11157308"
 }
