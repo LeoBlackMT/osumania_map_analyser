@@ -1,5 +1,6 @@
-# The Linux packager runs inside Docker; a CRLF checkout breaks bash with `$'\r'`.
+# The Linux packager and runtime launchers run in bash; CRLF breaks with `$'\r'`.
 desktop/build-linux.sh text eol=lf
+desktop/linux/*.sh text eol=lf
 
 # Offset tables and the manifest are signed as exact bytes; LF is canonical.
 desktop/offsets/*.json text eol=lf

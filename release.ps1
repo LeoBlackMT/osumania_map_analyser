@@ -1,4 +1,4 @@
-# ManiaMapAnalyser desktop shell — release 打包（Windows）。
+﻿# ManiaMapAnalyser desktop shell — release 打包（Windows）。
 # 用法：.\release.ps1
 # 产物：cargo build --release → 拷贝 mma-shell.exe 到插件目录 → release/{timestamp}-{version}/ 下
 #       包含：
@@ -137,6 +137,7 @@ function Build-LinuxShell {
     Write-Host "Building Linux shell in Docker..."
     docker run --rm `
         -v "${root}:/src" `
+        -v "mma-shell-linux-cargo-registry:/usr/local/cargo/registry" `
         -w /src/desktop `
         -e MMA_FEEDBACK_SIGNING_SEED `
         -e MMA_FEEDBACK_KEY_ID `
