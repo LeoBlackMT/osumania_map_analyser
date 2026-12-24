@@ -65,8 +65,14 @@ pub struct OffsetTable {
 /// 与 `ScoreInfo` 对象本身。读侧只在结算屏读它们，别处一律不发。
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct ResultsSection {
-    /// 结算屏对象上指向 `osu.Game.Scoring.ScoreInfo` 的字段位移（`ResultsScreen.Score`）。
+    /// 结算屏对象上指向 `osu.Game.Scoring.ScoreInfo` 的字段位移（`ResultsScreen.Score`）；
+    /// 若设置了 `score_bindable_value_offset`，这里改为指向 `Bindable<IScoreInfo>`（见下）。
     pub score_offset: i64,
+    /// V2 结算屏（`SoloResultsScreenV2`）的 `score` 是 `Bindable<IScoreInfo>`：
+    /// 先按 `score_offset` 取到 Bindable，再读它的 `value` 字段（2026.1223 实测 32）。
+    /// 缺省 = `score_offset` 直接指向 `ScoreInfo`（旧 `ResultsScreen`）。
+    #[serde(default)]
+    pub score_bindable_value_offset: Option<i64>,
     /// `ScoreInfo` 对象上指向 `<StatisticsJson>k__BackingField`（`System.String`）的位移。
     ///
     /// 可选：它只在**入库过**的成绩上有非空内容；`live` 在结算屏定位它靠"两段相邻的判定
@@ -113,6 +119,7 @@ impl ResultsSection {
             || (self.statistics_dict_offset.is_some() && self.dict_entries_offset.is_some());
         in_range(self.score_offset)
             && has_hits_source
+            && self.score_bindable_value_offset.map_or(true, in_range)
             && self.player_offset.map_or(true, in_range)
             && self.statistics_offset.map_or(true, in_range)
             && self.statistics_dict_offset.map_or(true, in_range)

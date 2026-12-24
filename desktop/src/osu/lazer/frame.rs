@@ -689,7 +689,17 @@ pub fn attach(
             loaded.table.results().is_some()
         ),
     );
-    let Some(candidate) = resolution.accepted() else {
+    // 锚点扫描可能解出多个“看起来像 GameBase”的候选（方法表可读不等于类型正确）。
+    // 用加载后的表做 runtime_probe（读取 [gameBase] 的 EEType 并比对 GameBase 类型名）
+    // 选出真正的那个；一个都不通过时仍回退 accepted()，保留旧行为。
+    let chosen = resolution.candidates.iter().find(|candidate| {
+        let game_base = candidate.game_base.unwrap_or(0);
+        runtime_probe(source, &loaded.table, game_base, &modules).is_ok()
+    });
+    if chosen.is_some() && chosen.map(|candidate| candidate.game_base) != resolution.accepted().map(|candidate| candidate.game_base) {
+        eprintln!("[osu] lazer: selected GameBase candidate by runtime_probe (skipped first candidate)");
+    }
+    let Some(candidate) = chosen.or_else(|| resolution.accepted()) else {
         eprintln!(
             "[osu] lazer: L1 resolution failed — no GameBase candidate for {} anchor(s); \
               detaching (signature-miss:{ANCHOR_KEY})",

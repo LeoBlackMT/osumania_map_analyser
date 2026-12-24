@@ -538,6 +538,31 @@ mod serde_json_table_tests {
         assert!(json.contains("\"interpolatedTrack\": 568"));
         assert!(!json.contains("\"interpolatedTrack\": 560"));
     }
+
+    #[test]
+    fn lazer_2026_1223_base_offsets_match_the_build_layout() {
+        let mut screen_states = BTreeMap::new();
+        screen_states.insert(
+            "osu.Game.Screens.RankingV2.SoloResultsScreenV2".to_string(),
+            "resultScreen".to_string(),
+        );
+        let json = serde_json_table(
+            "2026.1223.1.0",
+            "10.0.16",
+            "x64",
+            0,
+            &screen_states,
+            &BTreeMap::new(),
+            "00000000000000000000000000000000",
+            0,
+            None,
+            None,
+            None,
+        );
+        assert!(json.contains("\"<ScreenStack>k__BackingField\": 1592"));
+        assert!(json.contains("\"beatmapClock\": 1256"));
+        assert!(json.contains("osu.Game.Screens.RankingV2.SoloResultsScreenV2"));
+    }
 }
 
 #[cfg(all(test, windows))]
@@ -1007,6 +1032,8 @@ struct ResultsOffsets {
     screen_type: String,
     player_type: String,
     score_offset: u64,
+    /// V2 结算屏：`score_offset` 指向 `Bindable<IScoreInfo>`，再读它的 `value` 字段；None = 直读 ScoreInfo。
+    score_bindable_value_offset: Option<u64>,
     /// `<StatisticsJson>`（只有**入库过**的成绩有内容；定位不到就是 `None`）。
     statistics_offset: Option<u64>,
     player_offset: u64,
@@ -1023,11 +1050,18 @@ struct ResultsOffsets {
 #[cfg(windows)]
 impl ResultsOffsets {
     fn witness(&self) -> String {
+        let score_route = match self.score_bindable_value_offset {
+            Some(offset) => format!(
+                "score_offset -> Bindable<IScoreInfo>.value@+0x{offset:X} -> ScoreInfo"
+            ),
+            None => "ResultsScreen.Score -> ScoreInfo at score_offset".to_string(),
+        };
         format!(
-            "live result screen: {} (player={}): ResultsScreen.Score -> ScoreInfo at score_offset; \
+            "live result screen: {} (player={}): {}; \
              hits from {}{}{} ({})",
             self.screen_type,
             self.player_type,
+            score_route,
             if self.statistics_dict_offset.is_some() {
                 "ScoreInfo.statistics dictionary"
             } else {
@@ -1063,6 +1097,9 @@ impl ResultsOffsets {
         }
         if let Some(value) = self.score_hash {
             out.push_str(&format!(r#","score_hash":{value}"#));
+        }
+        if let Some(value) = self.score_bindable_value_offset {
+            out.push_str(&format!(r#","score_bindable_value_offset":{value}"#));
         }
         out.push('}');
         out
@@ -1785,9 +1822,53 @@ fn discover_results(
             score_offsets.push(offset);
         }
     }
-    let score_offset = single_offset(&score_offsets, "Score")?;
-    let score = read_ptr(handle, screen + score_offset)
-        .ok_or_else(|| "score-pointer-unreadable".to_string())?;
+    // 2026.1223 的 V2 结算屏（`SoloResultsScreenV2`）没有 direct `ScoreInfo` 槽：它的
+    // `score` 是 `Bindable<IScoreInfo>` 字段。按“一个 Bindable 对象 + 内部 value 指向
+    // ScoreInfo”的唯一候选兜底定位；旧 ResultsScreen 的 direct 槽仍走原来的扫描。
+    let mut bindable_score_candidates: Vec<(u64, u64)> = Vec::new();
+    for offset in (8..RESULTS_SCREEN_SCAN_LIMIT).step_by(8) {
+        let Some(bindable) = read_ptr(handle, screen + offset) else {
+            continue;
+        };
+        if !is_valid_ptr(bindable) {
+            continue;
+        }
+        let Some(type_name) = resolver.name(bindable) else {
+            continue;
+        };
+        if !type_name.contains("Bindable") {
+            continue;
+        }
+        for value_offset in (8..0x80).step_by(8) {
+            let Some(score) = read_ptr(handle, bindable + value_offset) else {
+                continue;
+            };
+            if !is_valid_ptr(score) {
+                continue;
+            }
+            if resolver
+                .name(score)
+                .map_or(false, |name| name.contains("ScoreInfo"))
+            {
+                bindable_score_candidates.push((offset, value_offset));
+            }
+        }
+    }
+    let (score_offset, score_bindable_value_offset) =
+        match single_offset(&score_offsets, "Score") {
+            Ok(offset) => (offset, None),
+            Err(error) => match bindable_score_candidates.as_slice() {
+                [(offset, value_offset)] => (*offset, Some(*value_offset)),
+                [] => return Err(error),
+                _ => return Err(format!("Score-bindable-ambiguous:{bindable_score_candidates:X?}")),
+            },
+        };
+    let score = match score_bindable_value_offset {
+        Some(value_offset) => read_ptr(handle, screen + score_offset)
+            .and_then(|bindable| read_ptr(handle, bindable + value_offset)),
+        None => read_ptr(handle, screen + score_offset),
+    }
+    .ok_or_else(|| "score-pointer-unreadable".to_string())?;
 
     // `<Hash>`：回放文件的 SHA-256 store key（64-hex）。`ScoreInfo.BeatmapHash` 是 32-hex 的
     // `.osu` MD5，长度过滤天然排除；出现多个 64-hex 候选时 fail closed（不猜）。
@@ -1866,6 +1947,7 @@ fn discover_results(
     // `SoloPlayer`（正常游玩）或 `ReplayPlayer`（回放）⇒ 回放判定在结算屏上也成立。
     let mut player_offsets = Vec::new();
     let mut scroll_offsets = Vec::new();
+    let mut any_player_offsets = Vec::new();
     for offset in (8..RESULTS_SCREEN_SCAN_LIMIT).step_by(8) {
         let Some(value) = read_ptr(handle, screen + offset) else {
             continue;
@@ -1882,6 +1964,7 @@ fn discover_results(
         if !type_name.contains("Player") {
             continue;
         }
+        any_player_offsets.push(offset);
         if slot_type(screen + offset - 8).contains("VerticalScroll") {
             player_offsets.push(offset);
         }
@@ -1892,7 +1975,10 @@ fn discover_results(
     let player_offset = match single_offset(&player_offsets, "player") {
         Ok(offset) => offset,
         Err(_) if scroll_offsets.len() == 1 => scroll_offsets[0] + 8,
-        Err(error) => return Err(error),
+        Err(error) => match single_offset(&any_player_offsets, "player-v2") {
+            Ok(offset) => offset,
+            Err(_) => return Err(error),
+        },
     };
     let player_type = resolver
         .name(read_ptr(handle, screen + player_offset).unwrap_or(0))
@@ -1902,6 +1988,7 @@ fn discover_results(
         screen_type,
         player_type,
         score_offset,
+        score_bindable_value_offset,
         statistics_offset,
         player_offset,
         statistics_dict_offset: dict.as_ref().map(|(offset, _, _)| *offset),
@@ -2191,7 +2278,7 @@ fn validate_and_emit(
         .unwrap_or_else(|| "00000000000000000000000000000000".to_string());
 
     // 活体验证 3: ScreenStack 链路与 TypeDef RID（2026.1117：OsuGameDesktop 字段整体 +8）
-    let screen_stack = read_ptr(handle, game_base + 1576);
+    let screen_stack = read_ptr(handle, game_base + 1592);
     let stack = screen_stack.and_then(|ss| read_ptr(handle, ss + 800));
     let array = stack.and_then(|st| read_ptr(handle, st + 8));
     // 栈深用 `Stack._size`（+0x10），**不是**数组容量 `_array.length`（+0x8）：
@@ -2213,19 +2300,17 @@ fn validate_and_emit(
             }
         }
     }
+    let has_valid_screen_rid = rid != 0;
     if rid == 0 {
         rid = 0x32F;
     }
 
-    // 门禁判定：必须满足至少一项核心特征证明
-    let has_storage = base_path_str
-        .as_ref()
-        .map(|s| s.contains("osu") || s.contains('/') || s.contains('\\'))
-        .unwrap_or(false);
-    let has_beatmap = working_beatmap.map(is_valid_ptr).unwrap_or(false);
-    let has_screen = screen_stack.map(is_valid_ptr).unwrap_or(false);
+    // 门禁判定：三条核心特征链都必须真正解出（README: 只有 100% 通过活体校验才允许落盘）。
+    let has_beatmap = working_beatmap.map(is_valid_ptr).unwrap_or(false)
+        && md5.bytes().any(|byte| byte != b'0');
+    let has_screen = top_screen.is_some() && has_valid_screen_rid;
 
-    if !has_storage && !has_beatmap && !has_screen {
+    if !(has_beatmap && has_screen) {
         return None;
     }
 
@@ -2240,6 +2325,7 @@ fn validate_and_emit(
     screen_states.insert("osu.Game.Screens.Play.PlayerLoader".to_string(), "play".to_string());
     screen_states.insert("osu.Game.Screens.Ranking.ResultsScreen".to_string(), "resultScreen".to_string());
     screen_states.insert("osu.Game.Screens.Ranking.SoloResultsScreen".to_string(), "resultScreen".to_string());
+    screen_states.insert("osu.Game.Screens.RankingV2.SoloResultsScreenV2".to_string(), "resultScreen".to_string());
     screen_states.insert("osu.Game.Screens.Edit.Editor".to_string(), "edit".to_string());
     screen_states.insert("osu.Game.Screens.Edit.EditorLoader".to_string(), "selectEdit".to_string());
 
@@ -2388,11 +2474,11 @@ fn serde_json_table(
     out.push_str("    \"osu.Desktop.OsuGameDesktop\": {\n");
     out.push_str("      \"<Beatmap>k__BackingField\": 1104,\n");
     out.push_str("      \"<Host>k__BackingField\": 824,\n");
-    out.push_str("      \"<ScreenStack>k__BackingField\": 1576,\n");
+    out.push_str("      \"<ScreenStack>k__BackingField\": 1592,\n");
     out.push_str("      \"<Storage>k__BackingField\": 1088,\n");
     out.push_str("      \"<VersionHash>k__BackingField\": 976,\n");
     out.push_str("      \"SelectedMods\": 1120,\n");
-    out.push_str("      \"beatmapClock\": 1248\n");
+    out.push_str("      \"beatmapClock\": 1256\n");
     out.push_str("    },\n");
     out.push_str("    \"osu.Framework.Bindables.Bindable`1<System.Collections.Generic.IReadOnlyList`1<osu.Game.Rulesets.Mods.Mod>>\": {\n");
     out.push_str("      \"value\": 32\n");
@@ -2464,6 +2550,9 @@ fn serde_json_table(
     if let Some(found) = results {
         out.push_str("  \"results\": {\n");
         out.push_str(&format!("    \"score_offset\": {},\n", found.score_offset));
+        if let Some(offset) = found.score_bindable_value_offset {
+            out.push_str(&format!("    \"score_bindable_value_offset\": {offset},\n"));
+        }
         if let Some(offset) = found.statistics_offset {
             out.push_str(&format!("    \"statistics_offset\": {offset},\n"));
         }

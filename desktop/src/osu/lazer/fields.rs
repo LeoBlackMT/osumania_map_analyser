@@ -41,6 +41,7 @@ pub const SCREEN_STATE_MAP: &[(&str, &str)] = &[
     ("osu.Game.Screens.Play.PlayerLoader", "play"),
     ("osu.Game.Screens.Ranking.ResultsScreen", "resultScreen"),
     ("osu.Game.Screens.Ranking.SoloResultsScreen", "resultScreen"),
+    ("osu.Game.Screens.RankingV2.SoloResultsScreenV2", "resultScreen"),
     ("osu.Game.Screens.Edit.Editor", "edit"),
     ("osu.Game.Screens.Edit.EditorLoader", "selectEdit"),
 ];
@@ -73,7 +74,9 @@ pub fn classify_lazer_screen(type_name: &str, mapped: Option<&str>) -> LazerPlay
     match mapped.or_else(|| screen_state_for(type_name)) {
         Some("play") => LazerPlayScreen::Player,
         Some("resultScreen") => LazerPlayScreen::Results,
-        _ if type_name.ends_with("ResultsScreen") => LazerPlayScreen::Results,
+        _ if type_name.ends_with("ResultsScreen") || type_name.ends_with("ResultsScreenV2") => {
+            LazerPlayScreen::Results
+        }
         _ => LazerPlayScreen::Other,
     }
 }
@@ -140,6 +143,10 @@ mod screen_tracker_tests {
         );
         assert_eq!(
             classify_lazer_screen("osu.Game.Screens.Ranking.SoloResultsScreen", None),
+            LazerPlayScreen::Results
+        );
+        assert_eq!(
+            classify_lazer_screen("osu.Game.Screens.RankingV2.SoloResultsScreenV2", None),
             LazerPlayScreen::Results
         );
         assert_eq!(

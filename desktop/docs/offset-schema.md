@@ -118,6 +118,7 @@ lazer 更新后如果字段顺序发生变化，探针校验失败将不会写�
 `Pause Data Unavailable`，不影响判定数、LaneAcc 等既有字段。
 
 - `results.score_hash`：`ResultsScreen.Score → ScoreInfo.<Hash>`（2026.1005 实测 `0x40`）；
+- `results.score_bindable_value_offset`：2026.1223 的 `SoloResultsScreenV2` 的 `score` 是 `Bindable<IScoreInfo>` —— `score_offset` 先指向该 Bindable，再按本位移（0x20）读 `value` 得到 `ScoreInfo`；旧 `ResultsScreen` 缺省此键。
 - `score.score_info` / `score.score_hash`：`Player.Score → Score.ScoreInfo → ScoreInfo.<Hash>`（实测 `0x08` / `0x40`）。
 
 **注意**：2026.1005 起 `ScoreInfo.BeatmapHash` 也是 64-hex（`.osu` 文件的 SHA-256），与
