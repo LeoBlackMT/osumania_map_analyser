@@ -119,7 +119,7 @@ lazer 是托管进程（osu! 每周级更新），**字段偏移只能从目标�
 - **绑定失败不 panic、不 exit**：记 error 日志 + 把「osu! 兼容端点端口 24062 被占用，原生传输不可用」推入 `state.errors`，且**不下发** native 端点（`osu_compat.rs:672-692`，`spawn_osu_compat` 的绑定失败分支）。
 - 与 tosu 的有意差异（记录在案）：`play.hits`/`resultsScreen.hits` 只供字段表要求的 6 键（真实 tosu 供 10/9 键，多出的页面不消费）；`resultsScreen` 只给 `{hits,mods,seed}`（v12 起 stable/ppysb 的 `Score.Seed`；lazer 的 seed 在 `mods.array[].settings.seed`）。v9/v10 另供 `mania_hit_events`（局内逐判定）与 `mania_replay_frames`（原始按键帧）供 LaneAcc；v11 供根字段 `replayHash`（回放文件哈希，页面用它校验 24061 的 `replay_pauses` 帧）。这些是壳页面通道的帧，不走 24062 tosu 兼容子集。
 
-## 5. 契约 v6/v7/v10：端点下发、页面切流与判定数据
+## 5. 契约 v6–v14：端点下发、页面切流与判定数据
 
 ### 5.1 壳侧下发
 
@@ -346,17 +346,17 @@ rustc --edition 2021 -O -A dead_code -o %TEMP%\lazer-offsets-gen.exe tools/lazer
 |---|---|---|---|
 | 1 | 壳构建 | `cd desktop; cargo build` | 0 warning |
 | 2 | 壳单测 + 基线比对 | `cd desktop; cargo test` | 通过数只能增加；**失败名集合**与 本机证据集（不入库）/B1-replay/cargo-test-BASELINE-stashed.txt` **逐名相同**（36 项，全部是沙箱 `temp_dir` `PermissionDenied` 的既有环境失败；新增失败 = 本步引入）。提取名字比对：`Select-String -Path <日志> -Pattern '^test (.+) \.\.\. FAILED'` 取两侧集合作对称差，应为空 |
-| 3 | osu 家族单测 + 全量读数 | `cd desktop; cargo test osu::`；`cd desktop; cargo test` | osu 家族全绿；全量 = **382 passed / 36 failed / 1 ignored**（2026-09-30 复跑的实测值；failed 全部是上面那 36 项） |
+| 3 | osu 家族单测 + 全量读数 | `cd desktop; cargo test osu::`；`cd desktop; cargo test` | osu 家族全绿；全量 = **511 passed / 0 failed / 1 ignored**（2026-12-24 复跑的实测值） |
 | 4 | 影子对拍（tosu 在线） | `cd desktop; $env:MMA_OSU_COMPARE="1"; $env:MMA_OSU_COMPARE_INTERVAL_MS="100"; $env:MMA_OSU_COMPARE_OUT="$env:TEMP\samples.jsonl"; cargo run --release` | `samples.jsonl` 每行有 `cmp`；第一断言 = `cmp.identity` / `cmp.mod_signature` / `cmp.state_name` 逐字节相等；不等/跳过只在 `diff` 里列；`"skipped:<why>"` **不是** `false`。默认关闭，`MMA_OSU_COMPARE=1` 开启；`MMA_OSU_TOSU` 换 tosu 端点；`MMA_OSU_COMPARE_FULL=1` 恢复整包落盘 |
 | 5 | 端点探针（HTTP） | `Invoke-WebRequest http://127.0.0.1:24062/files/beatmap/file -UseBasicParsing` | 200 + `Access-Control-Allow-Origin: *`；body = 当前谱面 `.osu`（`text/plain; charset=utf-8`） |
 | 6 | Host 门禁 | raw socket（或 `curl -H "Host: evil.example"`）请求 24062 | **403** `{"error":"forbidden host"}` 且带 ACAO；`127.0.0.1:24062` ⇒ 200 |
 | 7 | 端点探针（WS） | `node -e` 用内置 `WebSocket` 连 `ws://127.0.0.1:24062/websocket/v2`（Node 24 有全局 WebSocket） | 101；实时模式 ≈6.45 帧/s（真机 `avg_fps 6.45`）；回放模式（`MMA_OSU_COMPAT_REPLAY=1`）32 帧/5 s、帧间隔 153–158 ms；`/websocket/commands` 101 且 0 帧 |
-| 8 | 契约版本三处一致 | `grep`：`desktop/src/frames.rs`、页面 `js/app/sources/bridgeClient.js`、`desktop/docs/CONTRACT.md` | 三处都是 `10`，页面接受区间 `[3,10]` |
+| 8 | 契约版本三处一致 | `grep`：`desktop/src/frames.rs`、页面 `js/app/sources/bridgeClient.js`、`desktop/docs/CONTRACT.md` | 三处都是 `14`，页面接受区间 `[3,14]` |
 | 9 | 破坏性签名测试 | 按 §9 第 5 条复制源码到工作区外打补丁、编译、跑 | 变体 A ⇒ `signature-miss:statusPtr` + 0 伪造帧；变体 B ⇒ 冻结帧（带 `state.name`、无 `beatmap`）→ `unhealthy` 停帧，解除锚点到 unhealthy ≈1.4 s |
 | 10 | lazer 表存在性与自检 | `Get-Content "<壳 exe 目录>\offsets\lazer\<ver>__<rt>__<arch>.json" -TotalCount 12`；`tools/lazer-offsets-gen` 的 `self-test` | `game_base_vtable` 与 `types` 都非空；自测 35/35 |
 | 11 | 零写入审计 | `grep -rn "WriteProcessMemory\|VirtualProtect\|CreateRemoteThread\|VirtualAllocEx\|SetWindowsHookEx" desktop/src/osu` | 0 命中 |
 | 12 | 页面语法 | `Get-Content -Raw -Encoding utf8 <file> \| node --input-type=module --check` | exit=0（⚠ 必须用 `--input-type=module --check` 走 stdin：Node 24 的 `node --check <file>.js` 在模块语法推断路径上会**假绿**，为本机实测结论，本地记录不入库） |
-| 13 | 版本同步 | `grep`：`ManiaMapAnalyser by Leo_Black/index.js` 的 `_VERSION` 与 `metadata.txt` 的 `Version` | 两者**逐字相同**（当前 `2.1.0`）；`cargo test` 与页面语法检查同时通过 |
+| 13 | 版本同步 | `grep`：`ManiaMapAnalyser by Leo_Black/index.js` 的 `_VERSION` 与 `metadata.txt` 的 `Version` | 两者**逐字相同**（当前 `3.1.0`）；`cargo test` 与页面语法检查同时通过 |
 
 ## 12. 已知限制与未完成（如实标注）
 

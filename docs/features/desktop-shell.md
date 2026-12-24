@@ -88,6 +88,10 @@ Host 头只放行 `127.0.0.1:24061` / `localhost:24061` / `[::1]:24061`（无 Ho
 | `/shell-config` | GET | 200 + `{config, resolved:{etternaRoot,malodyRoot,malody4Root,lazerStorageRoot}, window:{topmost,clickThrough}, feedback:{replay,endpoint}}`（`config` = `mma-shell-config.json` 全文；`resolved` = **实际采纳**路径，解析不到为 JSON `null`；`feedback.endpoint` 仅在壳用 `MMA_FEEDBACK_ENDPOINT` 启动时非 null，供页面本地联调）；**400 `shell config unreadable`**（配置不可读）。**CORS**：对 24050/24061 的 loopback Origin 与 `tauri.localhost` 返回 `Access-Control-Allow-Origin`（与 `/feedback` 同白名单，不用 `*`），供 `24050#mma-shell` 初始读取 `combinedMode` |
 | `/shell-config` | POST | 200 + 合并后的全量壳配置（请求键优先，未知键保留）；**400**（body 非 JSON / 非对象 / base 不可读或写盘失败——这几种情况**什么都不写**，不生成骨架）。成功 → 更新缓存 + `clear_detect_caches()`（根目录探测缓存失效）+ 广播 settings 帧 |
 | `/open-settings` | POST | 200 `{}`（**异步**发起建窗/聚焦，不等窗口真的建出来）；**503 `no app handle`**（无窗口模式：app 句柄未注入） |
+| `/show-main` | POST | 200 `{}`（异步取消最小化、显示并聚焦主窗；第二实例未带 `--settings` 启动时调用）；**503 `no app handle`** |
+| `/offsets/status` | GET | 200 + `{status, generator_supported, generator_ready, stable, ppysb, ppysb_active, lazer}`（报告已加载或本地最新可用偏移表、来源与 revision；`lazer.bundled` 标识随包参考表） |
+| `/offsets/generate` | POST | 200 + 生成器 JSON 结果（调用 `gen.exe live --json`；仅 Windows）；**400**（非 Windows 或生成失败）；**404**（未找到 `gen.exe`）；**500**（启动进程失败） |
+| `/offsets/update` | POST | 200 + 远端签名清单更新结果（`status`: `ok` / `partial` / `error` / `busy` 及逐表失败原因） |
 | `/feedback` | POST/OPTIONS | 200 + `{payload, auth}`：从 native 快照重算 `bid/checksum/rate/mods/hits/weight`，Ed25519 签名后交页面转发（壳不发 HTTPS）；**422** gate 失败（见 `src/feedback/mod.rs` 的原因码）；**409** 无读取器/快照；**413** body >4KB；OPTIONS 返回 204 预检头 |
 | `/cover/...` | GET | 白名单内的具体文件 200（`Access-Control-Allow-Origin: *`）；未列入白名单 404 |
 | `/`、`/settings.html`、`/presets.html`、`/js/**`、`/styles/**` 等 | GET/HEAD | 插件目录静态文件（`canonicalize` 防穿越，`Cache-Control: no-store`）；其他方法 405，目录穿越/不存在 404 |
@@ -167,7 +171,7 @@ Host 头只放行 `127.0.0.1:24061` / `localhost:24061` / `[::1]:24061`（无 Ho
 - **Links 行（页面顶部）**：`settings.json` 的 `button` 条目中**壳内可达的 4 个**（`GuideButton` / `PresetGuideButton` / `IssueButton` / `BenchmarkButton`）不在表单里，由 `js/app/settingsPage/settingsLinks.js` 渲染进 `settings.html` 顶部的 `#settings-links-root`（状态栏下方、导航栏上方，打开窗口第一眼可见）；另两个（`PresetButton` / `DebugButton`）指向 tosu 自己提供的 `http://localhost:24050/ManiaMapAnalyser.by.Leo_Black/…`，在壳里并不存在，由该模块的 `EXCLUDED_LINK_IDS` 排除（**不改 `settings.json`**——tosu 设置界面照旧渲染全部 6 个）。`PresetButton` 的主机端口改写逻辑保留在 `settingsPage/index.js buttonUrl()`：tosu 在线时的只读提示仍经 `presetsPageUrl()` 取该条目拼 tosu 预设页地址，预设管理入口没有丢失。
 - **链接行为**：设置页 Links 行与预设区 `Guide` 按钮（`presets/manager.js`）共用 `js/app/externalLink.js openExternalLink()`——先 `window.open(url, "_blank", "noopener")`；返回空（Tauri/WebView2 拦下）则复制到剪贴板并提示 `Link copied — open it in your browser.`。两处点击都 `preventDefault()`，设置窗口自身绝不导航走。预设区 Guide 在壳窗口里以前是死按钮。
 - **hotkeys / combinedMode 补缺**：`config.rs::ensure_shell_config()` 对**已存在**的 `mma-shell-config.json` 只补不改——`hotkeys` 缺失/非对象，或四个键（`topmost`/`clickThrough`/`close`/`settings`）中某个缺失、空串时，按 `DEFAULT_HOTKEYS` 补齐并落盘（复用 `write_exe_json` 的 tmp + rename 写者），用户写过的值原样保留；`combinedMode` 缺失/非对象/非法 `enabled`/空或非法 `modules` 时补默认四模块（至少一个）。无改动不落盘。因此 Shell 面板的「Open settings window」总有值，组合模式也有合法初始值。快捷键仍只在启动时注册，改后需重启。
-- **组合模式编辑区**：Shell Configuration 面板（位于“内存偏移表管理”区块之后）的 `combinedMode` 行提供总开关、四个模块复选框（键型 / Etterna技能组 / 曲线 / PP）与上/下移动按钮；写入整对象 `{enabled, modules}`（数组顺序即卡片显示顺序）。最后一个已勾选模块的复选框禁用，保证至少一个；不进 tosu 设置，但可随预设保存（预设快照的 shell 专属键，浏览器导入时自动剥离，详见 [content-bar-tabs.md](content-bar-tabs.md) §5.1）。
+- **组合模式编辑区**：Shell Configuration 面板（位于“内存偏移表管理”区块之后）的 `combinedMode` 行提供总开关、五个模块复选框（键型 / Etterna技能组 / 曲线 / PP / 分轨准确度）与上/下移动按钮；写入整对象 `{enabled, modules}`（数组顺序即卡片显示顺序）。最后一个已勾选模块的复选框禁用，保证至少一个；不进 tosu 设置，但可随预设保存（预设快照的 shell 专属键，浏览器导入时自动剥离，详见 [content-bar-tabs.md](content-bar-tabs.md) §5.1）。
 
 ## 4b. 配置、日志与路径容错
 
