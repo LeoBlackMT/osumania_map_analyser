@@ -127,7 +127,7 @@ LN 合并（stable mania V1）：
 | 条件 | 行为 |
 |---|---|
 | 浏览器/无壳 | 占位：`LaneAcc needs the desktop shell.` |
-| 壳契约 < 8 | 占位：提示更新壳 |
+| 壳契约 < 10 | 占位：提示更新壳 |
 | 非 lazer / 非 mania | 占位 |
 | 键数 <4 或 >18 | 占位 |
 | 表缺 `score` 段 | 占位 |

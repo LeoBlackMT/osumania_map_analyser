@@ -139,6 +139,16 @@ This document describes the schema of the `osu!lazer` memory offset tables (JSON
 
 The offset table contains metadata, validation signatures (`version`, `file_version`, `clr_version`, `vtable`), dereference pointer chains, and live-probed sections (`results`, `mods`, `score`).
 
+### 1.0 Release revision (`revision`)
+
+Remote updates compare a monotonic `revision` instead of string version values:
+
+- `stable` / `ppysb` tables carry `"revision": <u64>` at the JSON top level (legacy tables default to `0`).
+- `lazer` tables derive `revision` from `lazer_version`: `2026.1117` -> `20261117` (`lazer_table::lazer_revision_from_version`).
+- `manifest.json` uses `schema_version = 3` and requires `manifest_signature` (signed over canonical JSON with that field removed) in addition to each table's `signature`.
+- Each manifest entry carries `revision`, which must match the table content. When the remote revision equals a local same-version table but SHA-256 differs, the update still overwrites once to repair a bad table from Live Generator; identical or older revisions are skipped.
+- Only `stable` / `lazer` / `ppysb` clients and single-segment basename filenames are accepted. Manifest and table JSON files must remain LF-encoded, and signatures verify exact bytes.
+
 ### 1.1 Playback clock chain (`beatmap.time.live`)
 
 The graph cursor and the `beatmap.time.live` payload field share one chain:
@@ -172,3 +182,11 @@ Provides offsets for reading `Player -> ScoreProcessor.hitEvents` (`List<HitEven
 - `stride`: Size of each `HitEvent` element in the backing array (typically `0x40` = 64).
 
 Live-probed during gameplay/replay inspection. When missing, the hit-event reader is disabled and LaneAcc displays placeholder state safely.
+
+### Replay hash fields (`results.score_hash` / `score.score_info` / `score.score_hash`)
+
+These optional keys serve only the replay-pause data plane. If any required key is missing, the reader returns `None` and the page displays `Pause Data Unavailable` without affecting hits or LaneAcc.
+
+- `results.score_hash`: `ResultsScreen.Score -> ScoreInfo.<Hash>` (`0x40` on 2026.1005).
+- `results.score_bindable_value_offset`: on 2026.1223 `SoloResultsScreenV2`, `score_offset` points to `Bindable<IScoreInfo>` and this offset (`0x20`) reads `.value` to reach `ScoreInfo` (omitted on older `ResultsScreen` tables).
+- `score.score_info` / `score.score_hash`: `Player.Score -> Score.ScoreInfo -> ScoreInfo.<Hash>` (`0x08` / `0x40`).
