@@ -15,7 +15,7 @@
 param(
     [ValidateSet("Windows", "Linux")]
     [string]$Target = "Windows",
-    [string]$Version = "3.0.3",
+    [string]$Version = "3.1.0",
     [string]$OutDir
 )
 
