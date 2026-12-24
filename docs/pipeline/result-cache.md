@@ -72,7 +72,7 @@ const cacheKey = `${CACHE_KEY_STAR_UNIFIED_VERSION}|${state.estimatorAlgorithm}|
 
 **identity 构成**（`js/app/core/beatmapIdentity.js` + `socketHandlers.js applyBeatmapState`）：`createBeatmapIdentityFrame()` 把 id/hash/path/meta 分开保存，再拼展示用 `identity`（`id:${id}` / `hash:${md5}` / `path:${folder/filename}`，三者皆无时 `meta:${artist::title::version::mapper}`）。`contentKey` 只用于缓存键/原文 LRU：hash > 目录限定 path > id > meta。弱帧（缺 hash/path）由 `mergeBeatmapIdentityFrames()` 用上一帧补齐；同 id 但 hash 或元数据冲突时判为换图（导入/替换同 id 文件的场景）。空 identity 直接 return 不触发分析。
 
-**body 身份校验（v14）**：`/files/beatmap/file` 供奉的是请求那一刻的当前谱面，与 WS 帧不是原子快照。`analysis.js fetchBeatmapFile` 在请求开始时快照 frame，fetch 回来后用 `beatmapTextMatchesFrame()` 读取 `.osu [Metadata]` 的 Artist/Title/Version/Creator/BeatmapID/BeatmapSetID（Artist/Title 同时接受 Unicode 变体），与请求 frame 比对。不一致就丢弃本次 body：不 remember 原文、不渲染、不写缓存，等新图的帧触发下一次分析。这是“整张卡片显示另一张图”的主修复点。
+**body 身份校验（v14+）**：`/files/beatmap/file` 供奉的是请求那一刻的当前谱面，与 WS 帧不是原子快照。`analysis.js fetchBeatmapFile` 在请求开始时快照 frame，fetch 回来后用 `readBeatmapResponse()` 对响应原始字节计算 MD5（`bodyHash`），再经 `beatmapTextMatchesFrame(osuText, frame, { bodyHash })` 校验：当 `frame.hash` 与 `bodyHash` 同为 32 位 hex MD5 时，直接以磁盘字节哈希作为权威身份校验；若缺少其一，才回退比对 `.osu [Metadata]` 的 Artist/Title/Version/Creator/BeatmapID/BeatmapSetID（Artist/Title 同时接受 Unicode 变体，忽略 `BeatmapID` `0`/`-1`，并在文本字段无冲突且 `Title`、`Version` 均匹配时容忍 `.osu` 中陈旧的 `BeatmapID`/`BeatmapSetID`）。不一致就丢弃本次 body 并做最多 3 次有限重试（不 remember 原文、不渲染、不写缓存）；重试耗尽后抛出加载错误退出加载态，避免状态栏永远卡死。这是“整张卡片显示另一张图”与“正式 Ranked 图旧 ID 卡加载”的共同修复点。
 
 **modSignature 构成**（`modData.js`）：
 
@@ -129,7 +129,7 @@ if (!cached && state.enableResultCache && requestContentKey
 | `!cached` | 必须是 miss（命中的快照本来就在缓存里，无需再写） |
 | `state.enableResultCache` | 开关开启 |
 | `requestContentKey` | 请求开始时快照的内容键存在（否则连键都不完整） |
-| `contentVerified` | body 已通过元数据比对（或外部源注入文本被视为可信）。未验证的 body 即使 contentKey 是 hash 也不写缓存 |
+| `contentVerified` | body 已通过响应字节 MD5 或元数据比对（或外部源注入文本被视为可信）。未验证的 body 即使 contentKey 是 hash 也不写缓存 |
 | `errors.length === 0` | 分析全程无错误（`errors` 数组定义于请求开头） |
 | `rework` | 估算结果真实存在 |
 | `!isStaleRequest()` | 请求未过期：`requestSeq` 或 `analysisEpoch` 任一变化即过期——**换图/换 mod 会立即让在途请求失效，不必等下一次 fetch 开始** |
