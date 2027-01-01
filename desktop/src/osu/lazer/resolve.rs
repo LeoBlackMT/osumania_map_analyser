@@ -331,6 +331,38 @@ mod clock_probe_tests {
         assert_eq!(results.player_offset, Some(1008));
         assert_eq!(results.score_hash, Some(64));
     }
+
+    #[test]
+    fn bundled_2026_1231_table_has_unchanged_fields_and_shifted_runtime_typedefs() {
+        let table = OffsetTable::load(
+            include_str!("../../../offsets/lazer/2026.1231.0.0__10.0.16__x64.json").as_bytes(),
+        )
+        .expect("load bundled 2026.1231.0 table");
+        let fields = table
+            .types
+            .get("osu.Desktop.OsuGameDesktop")
+            .expect("OsuGameDesktop fields");
+        assert_eq!(fields.get("<ScreenStack>k__BackingField"), Some(&1592));
+        assert_eq!(fields.get("beatmapClock"), Some(&1256));
+        let results = table.results().expect("results section");
+        assert_eq!(results.score_offset, 944);
+        assert_eq!(results.score_bindable_value_offset, Some(32));
+        assert_eq!(results.player_offset, Some(1008));
+        assert_eq!(table.revision(), 20261231);
+        // 2026.1231 adds a new type before osu.Game.Screens.*, shifting these TypeDef RIDs by 4.
+        assert_eq!(
+            table.runtime_type_name("osu.Game.dll", 0x357),
+            Some("osu.Game.Screens.OsuScreenStack")
+        );
+        assert_eq!(
+            table.runtime_type_name("osu.Game.dll", 0x526),
+            Some("osu.Game.Screens.RankingV2.SoloResultsScreenV2")
+        );
+        assert_eq!(
+            table.runtime_type_name("osu.Game.dll", 0x5F3),
+            Some("osu.Game.Screens.Play.SoloPlayer")
+        );
+    }
 }
 
 pub fn vtable_witness_note(table: &OffsetTable, observed: u64) -> String {
