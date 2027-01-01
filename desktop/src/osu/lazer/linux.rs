@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -41,23 +43,28 @@ struct Session {
     game_base: u64,
     game_type: u64,
     screen_module: u64,
+    game_pe: Option<DiskPe>,
+    type_cache: RefCell<HashMap<u32, String>>,
     table_path: PathBuf,
     storage_root: Option<PathBuf>,
     default_files: Option<PathBuf>,
 }
 
-// The upstream table may only list osu.Game.dll types. Read the desktop
-// assembly's TypeDef metadata using the same RVA-based parser as Windows.
+// Read managed assembly TypeDef metadata lazily from disk via RVA section
+// mapping so we neither embed all typedefs in JSON nor hold a 7+ MB DLL in RAM.
 struct DiskPe {
-    bytes: Vec<u8>,
+    file: File,
     sections: Vec<(usize, usize, usize)>, // RVA, raw file offset, raw size
 }
 
 impl DiskPe {
     fn open(path: &Path) -> Option<Self> {
-        let bytes = fs::read(path).ok()?;
-        let u16_at = |p| Some(u16::from_le_bytes(bytes.get(p..p + 2)?.try_into().ok()?) as usize);
-        let u32_at = |p| Some(u32::from_le_bytes(bytes.get(p..p + 4)?.try_into().ok()?) as usize);
+        let file = File::open(path).ok()?;
+        let mut head = [0u8; 0x1000];
+        let n_read = file.read_at(&mut head, 0).ok()?;
+        let bytes = &head[..n_read];
+        let u16_at = |p: usize| Some(u16::from_le_bytes(bytes.get(p..p + 2)?.try_into().ok()?) as usize);
+        let u32_at = |p: usize| Some(u32::from_le_bytes(bytes.get(p..p + 4)?.try_into().ok()?) as usize);
         let pe = u32_at(0x3c)?;
         if bytes.get(pe..pe + 4)? != b"PE\0\0" { return None; }
         let n = u16_at(pe + 6)?;
@@ -67,18 +74,37 @@ impl DiskPe {
             let s = first + i * 40;
             sections.push((u32_at(s + 12)?, u32_at(s + 20)?, u32_at(s + 16)?));
         }
-        Some(Self { bytes, sections })
+        Some(Self { file, sections })
     }
 }
 
 impl Source for DiskPe {
     fn read(&self, addr: u64, len: usize) -> Option<Vec<u8>> {
-        self.sections.iter().find_map(|&(rva, file, size)| {
+        self.sections.iter().find_map(|&(rva, file_off, size)| {
             let offset = usize::try_from(addr).ok()?.checked_sub(rva)?;
             if offset.checked_add(len)? > size { return None; }
-            Some(self.bytes.get(file + offset..file + offset + len)?.to_vec())
+            let mut buf = vec![0u8; len];
+            self.file.read_exact_at(&mut buf, (file_off + offset) as u64).ok()?;
+            Some(buf)
         })
     }
+}
+
+fn resolve_game_type_name(
+    table: &OffsetTable,
+    game_pe: Option<&DiskPe>,
+    cache: &RefCell<HashMap<u32, String>>,
+    rid: u32,
+) -> Option<String> {
+    if let Some(name) = table.runtime_type_name(GAME_ASSEMBLY, rid) {
+        return Some(name.to_string());
+    }
+    if let Some(hit) = cache.borrow().get(&rid) {
+        return Some(hit.clone());
+    }
+    let resolved = read_pe_typedef_name(game_pe?, 0, rid)?;
+    cache.borrow_mut().insert(rid, resolved.clone());
+    Some(resolved)
 }
 
 // For a managed launch use the entry assembly's directory, not dotnet's install directory.
@@ -129,6 +155,8 @@ fn attach(proc_dir: PathBuf, exe: &Path) -> Result<Session, String> {
         return Err("Cannot identify the installed osu!lazer and .NET versions".to_string());
     }
     let desktop = DiskPe::open(&exe.with_file_name("osu!.dll"));
+    let game_pe = DiskPe::open(&exe.with_file_name(GAME_ASSEMBLY));
+    let type_cache = RefCell::new(HashMap::new());
     let base_hint = std::cell::Cell::new(None);
     let resolve = |table: &OffsetTable| {
         if table.mismatch(&info.lazer_version, &info.runtime_version, &info.arch).is_some() || table.score().is_none() {
@@ -136,10 +164,10 @@ fn attach(proc_dir: PathBuf, exe: &Path) -> Result<Session, String> {
         }
         let fields = Resolved::from_table(table);
         if let Some(base) = base_hint.get() {
-            return prove_game(&memory, table, &fields, base, desktop.as_ref())
+            return prove_game(&memory, table, &fields, base, desktop.as_ref(), game_pe.as_ref(), &type_cache)
                 .map(|(ty, module)| (base, ty, module));
         }
-        let live = locate_game(&memory, table, &fields, desktop.as_ref())?;
+        let live = locate_game(&memory, table, &fields, desktop.as_ref(), game_pe.as_ref(), &type_cache)?;
         base_hint.set(Some(live.0));
         Some(live)
     };
@@ -153,12 +181,19 @@ fn attach(proc_dir: PathBuf, exe: &Path) -> Result<Session, String> {
     let fields = Resolved::from_table(&table);
     let (game_base, game_type, screen_module) = resolve(&table)
         .ok_or("Cannot resolve the osu!lazer game object and screen stack")?;
-    Ok(Session { memory, table, fields, game_base, game_type, screen_module, table_path,
+    Ok(Session { memory, table, fields, game_base, game_type, screen_module, game_pe, type_cache, table_path,
         default_files: info.effective_songs_folder().map(PathBuf::from),
         storage_root: info.storage_root.map(PathBuf::from) })
 }
 
-fn locate_game(memory: &ProcessMemory, table: &OffsetTable, fields: &Resolved, desktop: Option<&DiskPe>) -> Option<(u64, u64, u64)> {
+fn locate_game(
+    memory: &ProcessMemory,
+    table: &OffsetTable,
+    fields: &Resolved,
+    desktop: Option<&DiskPe>,
+    game_pe: Option<&DiskPe>,
+    type_cache: &RefCell<HashMap<u32, String>>,
+) -> Option<(u64, u64, u64)> {
     let maps = fs::read_to_string(memory.proc_dir.join("maps")).ok()?;
     let pattern = crate::osu::scan::Pattern::parse(MARKER_PATTERN).ok()?;
     let mut slab = vec![0; SCAN_CHUNK];
@@ -179,7 +214,7 @@ fn locate_game(memory: &ProcessMemory, table: &OffsetTable, fields: &Resolved, d
                     let anchor = address + index as u64;
                     for &delta in SITE_DELTAS {
                         let Some(base) = try_site(memory, anchor, delta).game_base else { continue };
-                        if let Some((game_type, screen_module)) = prove_game(memory, table, fields, base, desktop) {
+                        if let Some((game_type, screen_module)) = prove_game(memory, table, fields, base, desktop, game_pe, type_cache) {
                             return Some((base, game_type, screen_module));
                         }
                     }
@@ -194,7 +229,15 @@ fn locate_game(memory: &ProcessMemory, table: &OffsetTable, fields: &Resolved, d
     None
 }
 
-fn prove_game(memory: &ProcessMemory, table: &OffsetTable, fields: &Resolved, base: u64, desktop: Option<&DiskPe>) -> Option<(u64, u64)> {
+fn prove_game(
+    memory: &ProcessMemory,
+    table: &OffsetTable,
+    fields: &Resolved,
+    base: u64,
+    desktop: Option<&DiskPe>,
+    game_pe: Option<&DiskPe>,
+    type_cache: &RefCell<HashMap<u32, String>>,
+) -> Option<(u64, u64)> {
     let game = read_eetype_identity(memory, table, base).ok()?;
     let name = table.runtime_type_name("osu!.dll", game.rid).map(str::to_owned)
         .or_else(|| read_pe_typedef_name(desktop?, 0, game.rid));
@@ -208,9 +251,9 @@ fn prove_game(memory: &ProcessMemory, table: &OffsetTable, fields: &Resolved, ba
     let screen = read_eetype_identity(memory, table, top).ok()?;
     // OsuScreenStack and Player are defined in the same managed assembly.
     // Linux's loader Module does not have the Windows PE image base layout.
-    if table.runtime_type_name(GAME_ASSEMBLY, stack.rid) != Some("osu.Game.Screens.OsuScreenStack")
+    if resolve_game_type_name(table, game_pe, type_cache, stack.rid).as_deref() != Some("osu.Game.Screens.OsuScreenStack")
         || stack.module != screen.module
-        || table.runtime_type_name(GAME_ASSEMBLY, screen.rid).is_none()
+        || resolve_game_type_name(table, game_pe, type_cache, screen.rid).is_none()
     {
         return None;
     }
@@ -229,10 +272,10 @@ impl Session {
         if screen.module != self.screen_module {
             return (LazerPlayScreen::Other, None);
         }
-        let Some(name) = self.table.runtime_type_name(GAME_ASSEMBLY, screen.rid) else {
+        let Some(name) = resolve_game_type_name(&self.table, self.game_pe.as_ref(), &self.type_cache, screen.rid) else {
             return (LazerPlayScreen::Other, None);
         };
-        let kind = classify_lazer_screen(name, self.table.screen_state_for(name));
+        let kind = classify_lazer_screen(&name, self.table.screen_state_for(&name));
         (kind, (kind == LazerPlayScreen::Player).then_some(top))
     }
 }

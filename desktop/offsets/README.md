@@ -55,6 +55,7 @@ cargo run --manifest-path tools/offsets-tool/Cargo.toml -- sign --root desktop/o
 ```
 
 - `cargo test --lib` 会以只读方式校验 `manifest.json` 与所有随包表（SHA-256 + Ed25519，LF 字节）；文件缺失或过期会直接失败。
+- `lazer/` 下每个版本仅保留 4 段式规范文件名，且随包表与 `live` 生成器不再写入 `runtime.typedefs`（类型名改由运行时 PE 元数据动态解析并缓存）。Windows 旧壳（`v3.0.0–v3.1.1`）自带回退可兼容；**Linux 旧壳（`<= v3.1.1`）须升级后再拉取新 manifest**。
 - 重新生成 stable/ppysb 表时，`tools/stable-offsets-gen` 会写入当天 `revision`；同一天多次发布时用 `--revision <更大的数>` 手动递增。lazer 表的 revision 由 `lazer_version` 推导，不需要额外字段。
 
 ---
@@ -110,4 +111,5 @@ cargo run --manifest-path tools/offsets-tool/Cargo.toml -- sign --root desktop/o
 ```
 
 - `cargo test --lib` also verifies the packaged `manifest.json` against every packaged table (SHA-256 + Ed25519, LF bytes) and fails if any file is missing or stale.
+- `lazer/` stores one canonical 4-part filename per version, and bundled tables plus the `live` generator no longer emit `runtime.typedefs` (type names are resolved dynamically from PE metadata with caching). Windows shells `v3.0.0–v3.1.1` already have a fallback; **Linux shells `<= v3.1.1` must upgrade before pulling the trimmed manifest**.
 - `tools/stable-offsets-gen` writes the current UTC date as `revision`; pass `--revision <larger>` for a second publish on the same day. Lazer revisions are derived from `lazer_version`, so no extra field is needed.

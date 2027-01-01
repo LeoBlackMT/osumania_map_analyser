@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "updated_at": "2027-01-01T05:25:55Z",
+  "updated_at": "2027-01-01T07:16:22Z",
   "tables": [
     {
       "filename": "2026.1005.0.0__10.0.12__x64.json",
@@ -9,8 +9,8 @@
       "runtime_version": "10.0.12",
       "arch": "x64",
       "revision": 20261005,
-      "sha256": "950330fba5bff63edfb8be0630c6d0e7a043a7add49d56d07c81b2b7a3836e66",
-      "signature": "1c0073368e4fd3a493513ae1561d19697559c231ea784217f8f6d952bafa87c48a4db17c32316f2363b952c42078ccfe86db812804211982eed15567d71fff05"
+      "sha256": "f4b0aa4ceed716e3ca257ab989ce26e1c36d2646b7cf7dd4e4641d4b5ddebbdf",
+      "signature": "3dc1e0a42156516a45d1c59bf0f49d9fc10acfee9afb5b937467a364897fed0339be2210a94b7e4cfad28523397d61d22d559270773ec05df806e20194e7120c"
     },
     {
       "filename": "2026.1115.0.0__10.0.12__x64.json",
@@ -19,8 +19,8 @@
       "runtime_version": "10.0.12",
       "arch": "x64",
       "revision": 20261115,
-      "sha256": "44d902e9bf20a90b01819cf8ee59f82e34e6f7bb902e5e4c0ec216f805785c09",
-      "signature": "fabfbbbe3385c3bbce6371adbee2a770933a6b19ec5575be4e6d988c955d808008cd8c24ae34b6bf4a96e5322310efcbe83fe278b0f656f94ab25ef9023c0a0f"
+      "sha256": "33f7bb0e1a2c317a09cc74fda6df26dbae4214e6476aafb001e8f52340644e39",
+      "signature": "0caa87d0edb932cd079544febe7609574bd4b15b6e0d66d4f0c9e45c4ff92dc7a5cd2bd41e6314b5c023bfe7abe4fe1892b388748ee3a2f45f2dc18f88f36f04"
     },
     {
       "filename": "2026.1117.0.0__10.0.15__x64.json",
@@ -29,8 +29,8 @@
       "runtime_version": "10.0.15",
       "arch": "x64",
       "revision": 20261117,
-      "sha256": "dfaa67989f5b20895137780cf30cdb61eff58e21724b71df90b4e6053f9f2366",
-      "signature": "7ea1c3b51e7b911bfe0b99cc81b8e959d6ca61c73e4738e565012779ab3e3ac8d736394027eec10644da2ce5e2430e28145ad64668cd7e1a4c6b4ff4e56fc001"
+      "sha256": "c8759f71e6eff8a7a69f7c56dab1393606107de1f5441f7f4a065e4394efa3e9",
+      "signature": "9ad676fd465165f14cb2209aaafe1490f3785f26d7c31fec483789f36d4c375750aad31f9c4b0c90892a2ee77ab1e1f59a83c6e8e67f1f5ce6c3a9b18f0b5c0b"
     },
     {
       "filename": "2026.1215.0.0__10.0.16__x64.json",
@@ -39,8 +39,8 @@
       "runtime_version": "10.0.16",
       "arch": "x64",
       "revision": 20261215,
-      "sha256": "87adde35890ceae1882a173af372ab05f69f7b1ec855c9a9ab739e8c76da10b2",
-      "signature": "77ab26283047cd50207e63483ef67da63e3acf27b64121909eb01f26552ddc84a8e2ccdfcf82a88c8746d84a7c65fd60694c797a6415552fa43db0f600c9490b"
+      "sha256": "199af1e3c649476bd3400a95011a06c869408d09cf8617f2629d3e0ab0e5b0af",
+      "signature": "c3222f3ce0784ef44b14f66208d49b64d10a83b801d136ed7bb0813341a0bc98126465e254a0119ec10822021c5a7b0f8bf12adbd091b73b693642f2353f3c0b"
     },
     {
       "filename": "2026.1223.1.0__10.0.16__x64.json",
@@ -49,8 +49,8 @@
       "runtime_version": "10.0.16",
       "arch": "x64",
       "revision": 20261223,
-      "sha256": "6935a1c9d9ea614d0b27eec4ab2b118fec947e3df6edcc7527edf1bec3803dbb",
-      "signature": "c6d4567ca7d943c546a5a0863d580f419004ce1604a0d6c5cc5da9e723e89d2e785466e137ec1ee2cd6598d04668d60fe0c9e736930f6c031913f65134effc04"
+      "sha256": "1d522e7b8f8f866f5efdcc93eb4dd2fff2c43bded1ad535f257d4363d39b079d",
+      "signature": "7f5478bbe81b70e983ec45d0d4ede51e46892d112dbb6f30f1edca8935ffa7c26dd5fff981726d7c6e397e7e23f4cab5b639c07b9be4aa037c8cfedc50c89409"
     },
     {
       "filename": "2026.1231.0.0__10.0.16__x64.json",
@@ -59,8 +59,8 @@
       "runtime_version": "10.0.16",
       "arch": "x64",
       "revision": 20261231,
-      "sha256": "857d404ad4962d01a9288f88c3ddce519737d1d97d236e7092ff432a12c65e69",
-      "signature": "1ae70017d8ac3c9560fd5444dddac160d76d0aeeb3e075b88670d08a39d7a5456e5705f221f2200cc0997112b6d3dead4a7a34cded150bb863c245e12cf85b0a"
+      "sha256": "65978d4ff7bc82f84ade2b03ddda3149ea923dfed02b76fd70a961326f645bcb",
+      "signature": "b4ad7d2cd0a5e5934b0de86536a8e0d9b4257968b5c28bb7fff610b833d8f853191bd0118f428f8b7fdf325155691cddafe1baf9dfa31fae8adebc7052a8a803"
     },
     {
       "filename": "ppysb__x86.json",
@@ -83,5 +83,5 @@
       "signature": "7b5ed56fe574868b19db53c549c7697fa90fd908cc0bd1f92a8edd5215cff6d6714e5e4e61916051d61d63401be7acfb13379b9825877e4b8f1f4b99893ace0a"
     }
   ],
-  "manifest_signature": "6c0c2eb3ad2725143ed92a4cf0602e9268f28eb28c40e290101eb74b1178ff4666352a34b77ab7888ab7b5093a2dae5d8f0a77610e5a23f5310fbef7c0972708"
+  "manifest_signature": "a030222f5c4a660571b36a776e9225838584919d5e2ff7d8fb78071e114ea22c2b8cfb17941e9ea1aff690112f5292c5ba73bc933e95f99d5728d470926d2e04"
 }

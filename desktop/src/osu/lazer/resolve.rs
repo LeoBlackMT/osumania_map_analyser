@@ -333,7 +333,7 @@ mod clock_probe_tests {
     }
 
     #[test]
-    fn bundled_2026_1231_table_has_unchanged_fields_and_shifted_runtime_typedefs() {
+    fn bundled_2026_1231_table_has_unchanged_fields_and_no_runtime_typedefs() {
         let table = OffsetTable::load(
             include_str!("../../../offsets/lazer/2026.1231.0.0__10.0.16__x64.json").as_bytes(),
         )
@@ -349,19 +349,10 @@ mod clock_probe_tests {
         assert_eq!(results.score_bindable_value_offset, Some(32));
         assert_eq!(results.player_offset, Some(1008));
         assert_eq!(table.revision(), 20261231);
-        // 2026.1231 adds a new type before osu.Game.Screens.*, shifting these TypeDef RIDs by 4.
-        assert_eq!(
-            table.runtime_type_name("osu.Game.dll", 0x357),
-            Some("osu.Game.Screens.OsuScreenStack")
-        );
-        assert_eq!(
-            table.runtime_type_name("osu.Game.dll", 0x526),
-            Some("osu.Game.Screens.RankingV2.SoloResultsScreenV2")
-        );
-        assert_eq!(
-            table.runtime_type_name("osu.Game.dll", 0x5F3),
-            Some("osu.Game.Screens.Play.SoloPlayer")
-        );
+        // Screen/type names are resolved dynamically from PE metadata instead of
+        // duplicating TypeDef RID maps inside every JSON table.
+        let runtime = table.runtime().expect("runtime section");
+        assert!(runtime.typedefs.is_empty());
     }
 }
 
