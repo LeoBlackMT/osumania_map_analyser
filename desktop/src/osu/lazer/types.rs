@@ -76,6 +76,8 @@ pub struct Attach {
     /// `SelectedMods`，反馈签名需要沿用这局 play 的 mods；没有 play 帧就保持 `None`，
     /// 由签名层 fail-closed。
     pub last_lazer_mods: Option<(Vec<LazerMod>, bool)>,
+    /// 本会话内 `(image_base, rid) -> TypeName` 的 PE 元数据解析缓存，随重附着自动释放。
+    pub typedef_cache: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<(u64, u32), String>>>,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]

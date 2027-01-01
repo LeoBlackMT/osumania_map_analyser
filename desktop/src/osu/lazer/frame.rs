@@ -3,7 +3,7 @@ use crate::osu::offsets::{LookupError, ModsSection, OffsetTable};
 use super::fields::*;
 use super::resolve::*;
 #[allow(unused_imports)]
-use super::screen::{read_eetype, read_screen_state, runtime_probe, ScreenOutcome};
+use super::screen::{read_eetype, read_screen_state, runtime_probe, with_typedef_cache, ScreenOutcome, TypedefCache};
 #[allow(unused_imports)]
 use super::table::*;
 use super::source::*;
@@ -636,6 +636,7 @@ pub fn attach(
             Vec::new()
         }
     };
+    let attach_typedef_cache = std::sync::Arc::new(std::sync::Mutex::new(TypedefCache::new()));
     let prove = |table: &OffsetTable| -> bool {
         let Some(candidate) = resolution.accepted() else {
             eprintln!(
@@ -660,7 +661,7 @@ pub fn attach(
                 return false;
             }
         }
-        match runtime_probe(source, table, game_base, &modules) {
+        match with_typedef_cache(&attach_typedef_cache, || runtime_probe(source, table, game_base, &modules)) {
             Ok(detail) => {
                 eprintln!(
                     "[osu] lazer offsets: runtime structure proof for {} passed — {detail}",
@@ -694,7 +695,7 @@ pub fn attach(
     // 选出真正的那个；一个都不通过时仍回退 accepted()，保留旧行为。
     let chosen = resolution.candidates.iter().find(|candidate| {
         let game_base = candidate.game_base.unwrap_or(0);
-        runtime_probe(source, &loaded.table, game_base, &modules).is_ok()
+        with_typedef_cache(&attach_typedef_cache, || runtime_probe(source, &loaded.table, game_base, &modules)).is_ok()
     });
     if chosen.is_some() && chosen.map(|candidate| candidate.game_base) != resolution.accepted().map(|candidate| candidate.game_base) {
         eprintln!("[osu] lazer: selected GameBase candidate by runtime_probe (skipped first candidate)");
@@ -748,11 +749,21 @@ pub fn attach(
         marker_hits,
         scan_ms,
         last_lazer_mods: None,
+        typedef_cache: attach_typedef_cache,
     })
 }
 
 #[cfg(windows)]
 pub fn read_tick(
+    attach: &mut Attach,
+    target: &crate::osu::win::Target,
+) -> Result<LazerFrame, Reason> {
+    let cache = std::sync::Arc::clone(&attach.typedef_cache);
+    with_typedef_cache(&cache, || read_tick_inner(attach, target))
+}
+
+#[cfg(windows)]
+fn read_tick_inner(
     attach: &mut Attach,
     target: &crate::osu::win::Target,
 ) -> Result<LazerFrame, Reason> {

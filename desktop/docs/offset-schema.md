@@ -20,6 +20,15 @@ osu!lazer 偏移表是由 `tools/lazer-offsets-gen`（或桌面壳内置的 Live
 - `manifest.json` 的 schema_version 为 `3`，除每张表的 `signature` 外还必须有 `manifest_signature`；它签的是去掉该字段后的 canonical JSON，用于绑定 `updated_at`、表列表与每张表的元数据。
 - `manifest.json` 的每张表也带 `revision`，必须与表内容一致；远端更新先比较 revision，再决定是否落盘。revision 相同但远端表与本地同 revision 候选的 SHA-256 不同时，也允许覆盖写一次：用于修复 Live Generator 重生成出的同版本坏表（不视为降级）；同内容或更旧才跳过。
 - 远端更新只接受 `client` 为 `stable` / `lazer` / `ppysb`、文件名是单一 basename 的清单条目；manifest 与表 JSON 必须保持 LF 字节，签名按精确字节校验。
+- `desktop/offsets/lazer/` 仅保留与 `manifest.json` 一致的 4 段式规范文件名（如 `2026.1231.0.0__10.0.16__x64.json`），不再随包存放重复的 3 段短名副本。
+
+### 1.0.1 `runtime` 段与动态 PE 元数据解析
+
+`runtime` 段仅保留 `eetype`、`module`、`screen_array`（及可选 `witness` / `observed`）等结构偏移；`live` 生成器与随包 lazer JSON **不再写入 `runtime.typedefs`**（`RuntimeSection.typedefs` 为 `#[serde(default)]`，保持结构兼容）。运行时解析规则：
+
+- 若表内仍带 `runtime.typedefs`（例如旧表或 `emit` 输出的少量 observed 项），优先命中表内映射；
+- 否则直接从 PE 元数据动态解析 TypeDef 名字，并做会话级缓存（Windows 按 `(image_base, rid)` 缓存在 `Attach` 并对元数据头/行计数/`#Strings` 批量读取；Linux 懒打开 `osu.Game.dll` 的 `DiskPe` 文件句柄，用 `FileExt::read_exact_at` 按需读取并按 `rid` 缓存，不把 7 MB+ DLL 整包读入内存）。
+- **兼容性**：Windows `v3.0.0–v3.1.1` 旧壳已具备 `read_pe_typedef_name` 回退，可直接消费无 `typedefs` 的表；**Linux `<= v3.1.1` 旧壳无 `DiskPe` 回退，升级至本改动后方可拉取去除了 `typedefs` 的远端 manifest**。
 
 ### 1.1 播放时钟链（`beatmap.time.live`）
 
@@ -148,6 +157,15 @@ Remote updates compare a monotonic `revision` instead of string version values:
 - `manifest.json` uses `schema_version = 3` and requires `manifest_signature` (signed over canonical JSON with that field removed) in addition to each table's `signature`.
 - Each manifest entry carries `revision`, which must match the table content. When the remote revision equals a local same-version table but SHA-256 differs, the update still overwrites once to repair a bad table from Live Generator; identical or older revisions are skipped.
 - Only `stable` / `lazer` / `ppysb` clients and single-segment basename filenames are accepted. Manifest and table JSON files must remain LF-encoded, and signatures verify exact bytes.
+- `desktop/offsets/lazer/` keeps only the canonical 4-part filenames listed in `manifest.json` (for example `2026.1231.0.0__10.0.16__x64.json`); duplicate 3-part short-name copies are no longer shipped.
+
+### 1.0.1 `runtime` section and dynamic PE metadata resolution
+
+The `runtime` section retains only `eetype`, `module`, `screen_array` (and optional `witness` / `observed`). The `live` generator and bundled lazer JSON files **no longer emit `runtime.typedefs`** (`RuntimeSection.typedefs` stays `#[serde(default)]` for backwards compatibility):
+
+- If a table still contains `runtime.typedefs` (legacy tables or observed entries from `emit`), it is consulted first.
+- Otherwise, TypeDef names are resolved dynamically from PE metadata with session-scoped caching (Windows caches `(image_base, rid)` on `Attach` with bulk reads; Linux opens `osu.Game.dll` lazily via `DiskPe` + `FileExt::read_exact_at` and caches by `rid` without loading the 7+ MB DLL into RAM).
+- **Compatibility**: Windows `v3.0.0–v3.1.1` already falls back to `read_pe_typedef_name` and remains compatible; **Linux `<= v3.1.1` lacks the `DiskPe` fallback and must upgrade before pulling a manifest whose tables omit `typedefs`**.
 
 ### 1.1 Playback clock chain (`beatmap.time.live`)
 

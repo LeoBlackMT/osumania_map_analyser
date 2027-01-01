@@ -528,7 +528,6 @@ mod serde_json_table_tests {
             "x64",
             0,
             &BTreeMap::new(),
-            &BTreeMap::new(),
             "00000000000000000000000000000000",
             0,
             None,
@@ -552,7 +551,6 @@ mod serde_json_table_tests {
             "x64",
             0,
             &screen_states,
-            &BTreeMap::new(),
             "00000000000000000000000000000000",
             0,
             None,
@@ -2329,17 +2327,6 @@ fn validate_and_emit(
     screen_states.insert("osu.Game.Screens.Edit.Editor".to_string(), "edit".to_string());
     screen_states.insert("osu.Game.Screens.Edit.EditorLoader".to_string(), "selectEdit".to_string());
 
-    // 提取 typedefs
-    let mut typedef_map: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
-    for row in &inventory.types {
-        if row.name.starts_with("osu.Game.Screens.") || row.name.starts_with("osu.Desktop.Screens.") {
-            typedef_map
-                .entry(row.assembly.clone())
-                .or_default()
-                .insert(format!("{:X}", row.rid), row.name.clone());
-        }
-    }
-
     // 活体验证 4（结算屏）：测 `results` 段，并当场用测出的偏移把 `StatisticsJson` 再读一遍
     // （自校验：读不出非空 JSON 就不写这一段）。IL 的相邻字段见证是前置条件（构建期事实）。
     let results = match top_screen {
@@ -2411,7 +2398,6 @@ fn validate_and_emit(
         arch,
         vtable,
         &screen_states,
-        &typedef_map,
         &md5,
         rid,
         results.as_ref(),
@@ -2429,7 +2415,6 @@ fn serde_json_table(
     arch: &str,
     vtable: u64,
     screen_states: &BTreeMap<String, String>,
-    typedefs: &BTreeMap<String, BTreeMap<String, String>>,
     sample_md5: &str,
     observed_rid: u32,
     results: Option<&ResultsOffsets>,
@@ -2611,20 +2596,6 @@ fn serde_json_table(
     out.push_str("      \"elements\": {\"offset\": 16, \"stride\": 8, \"witness\": \"qword@array+0x10+i*8 == element ptr\"}\n");
     out.push_str("    },\n");
 
-    out.push_str("    \"typedefs\": {\n");
-    let mod_len = typedefs.len();
-    for (i, (module_name, rows)) in typedefs.iter().enumerate() {
-        out.push_str(&format!("      \"{module_name}\": {{\n"));
-        let r_len = rows.len();
-        for (j, (r_id, t_name)) in rows.iter().enumerate() {
-            out.push_str(&format!(
-                "        \"{r_id}\": \"{t_name}\"{}\n",
-                if j + 1 == r_len { "" } else { "," }
-            ));
-        }
-        out.push_str(&format!("      }}{}\n", if i + 1 == mod_len { "" } else { "," }));
-    }
-    out.push_str("    },\n");
     out.push_str(&format!(
         "    \"witness\": \"live validated against running osu!.exe (GameBase: vtable=0x{vtable:X}, verified MD5={sample_md5}, screen RID=0x{observed_rid:X})\"\n"
     ));
