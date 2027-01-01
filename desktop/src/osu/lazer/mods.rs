@@ -168,8 +168,8 @@ pub fn read_play_mods(
 /// 结算屏直接从 `ResultsScreen.Score` 的 `ScoreInfo.ModsJson` 读 mods。
 ///
 /// 回放播放时 `read_play_mods`（`Player.Score`）可能因分数对象是
-/// `LegacyDatabasedScore` 子类而扫不到；结算屏的 `results.score_offset` 是已验证的
-/// `ScoreInfo` 位移，可作为兜底。
+/// `LegacyDatabasedScore` 子类而扫不到；结算屏走 `results::resolve_score_object`
+/// （同时兼容旧 `ResultsScreen` 与 V2 `SoloResultsScreenV2` 的 `Bindable<IScoreInfo>.value`）。
 pub fn read_results_mods(
     source: &dyn Source,
     table: &OffsetTable,
@@ -178,7 +178,7 @@ pub fn read_results_mods(
 ) -> Option<Vec<LazerMod>> {
     let section = table.results()?;
     let layout = layout?;
-    let score_info = read_ptr_field(source, screen_top, section.score_offset)?;
+    let score_info = super::results::resolve_score_object(source, screen_top, section)?;
     let json = find_mods_json(source, layout, score_info, SCOREINFO_SCAN_END)?;
     lazer_mods_from_mods_json(&json)
 }
@@ -445,5 +445,78 @@ mod tests {
                 "{text:?} 不该被当成 ModsJson"
             );
         }
+    }
+
+    #[test]
+    fn results_mods_follow_score_bindable_value_offset() {
+        use crate::osu::offsets::{OffsetTable, ResultsSection};
+
+        struct Mem {
+            base: u64,
+            bytes: Vec<u8>,
+        }
+        impl Source for Mem {
+            fn read(&self, addr: u64, len: usize) -> Option<Vec<u8>> {
+                let start = addr.checked_sub(self.base)? as usize;
+                let end = start.checked_add(len)?;
+                Some(self.bytes.get(start..end)?.to_vec())
+            }
+        }
+        fn put_bytes(buf: &mut [u8], base: u64, addr: u64, data: &[u8]) {
+            let start = (addr - base) as usize;
+            buf[start..start + data.len()].copy_from_slice(data);
+        }
+
+        const BASE: u64 = 0x1000_0000;
+        let mut image = vec![0u8; 0x4000];
+        let screen = BASE + 0x100;
+        let bindable = BASE + 0x1000;
+        let score_info = BASE + 0x2000;
+        let json_str = BASE + 0x3000;
+
+        let text = r#"[{"acronym":"DT","settings":{"speed_change":1.25}}]"#;
+        let utf16: Vec<u8> = text.encode_utf16().flat_map(|c| c.to_le_bytes()).collect();
+        put_bytes(&mut image, BASE, json_str + 8, &(text.encode_utf16().count() as i32).to_le_bytes());
+        put_bytes(&mut image, BASE, json_str + 12, &utf16);
+        put_bytes(&mut image, BASE, score_info + 0x48, &json_str.to_le_bytes());
+        put_bytes(&mut image, BASE, bindable + 0x20, &score_info.to_le_bytes());
+        put_bytes(&mut image, BASE, screen + 0x30, &bindable.to_le_bytes());
+
+        let mem = Mem { base: BASE, bytes: image };
+        let layout = Some(StringLayout { length: 8, chars: 12 });
+        let mut table = OffsetTable::load(
+            include_bytes!("../../../offsets/lazer/2026.1231.0.0__10.0.16__x64.json"),
+        )
+        .expect("bundled 1231 table loads");
+
+        // V2 SoloResultsScreenV2: screen + 0x30 -> Bindable<IScoreInfo> -> +0x20 -> ScoreInfo
+        table.results = Some(ResultsSection {
+            score_offset: 0x30,
+            score_bindable_value_offset: Some(0x20),
+            statistics_offset: Some(0x58),
+            player_offset: None,
+            statistics_dict_offset: None,
+            dict_entries_offset: None,
+            score_hash: None,
+            hit_result_values: Default::default(),
+            witness: "test".to_string(),
+        });
+        let mods = read_results_mods(&mem, &table, screen, layout).expect("V2 mods read");
+        assert_eq!(mods.len(), 1);
+        assert_eq!(mods[0].acronym, "DT");
+        assert_eq!(mods[0].speed_change, Some(1.25));
+
+        // Without bindable indirection, the same V2 layout fails to find ModsJson.
+        table.results.as_mut().unwrap().score_bindable_value_offset = None;
+        assert!(read_results_mods(&mem, &table, screen, layout).is_none());
+
+        // Legacy ResultsScreen: screen + 0x30 points directly to ScoreInfo.
+        let mut legacy_image = mem.bytes.clone();
+        put_bytes(&mut legacy_image, BASE, screen + 0x30, &score_info.to_le_bytes());
+        let legacy_mem = Mem { base: BASE, bytes: legacy_image };
+        let legacy_mods = read_results_mods(&legacy_mem, &table, screen, layout).expect("legacy mods read");
+        assert_eq!(legacy_mods.len(), 1);
+        assert_eq!(legacy_mods[0].acronym, "DT");
+        assert_eq!(legacy_mods[0].speed_change, Some(1.25));
     }
 }
