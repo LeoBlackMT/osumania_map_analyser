@@ -245,7 +245,7 @@ pub fn read_dictionary_hits(
 
 /// 结算屏 → `ScoreInfo`：旧 `ResultsScreen.Score` 直接指向 ScoreInfo；
 /// V2 `SoloResultsScreenV2` 的 `score` 是 `Bindable<IScoreInfo>`，再读 `Bindable<T>.value`。
-fn resolve_score_object(source: &dyn Source, screen: u64, results: &ResultsSection) -> Option<u64> {
+pub(super) fn resolve_score_object(source: &dyn Source, screen: u64, results: &ResultsSection) -> Option<u64> {
     let score_or_bindable = read_ptr_field(source, screen, results.score_offset)?;
     match results.score_bindable_value_offset {
         Some(value_offset) => read_ptr_field(source, score_or_bindable, value_offset),
